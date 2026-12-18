@@ -2,16 +2,37 @@
 
 An NES/SNES-inspired, no-code 2D pixel-art platformer engine & game studio designed for young creators leveling up from Scratch—combining **Super Mario** platforming and **Metroid** exploration with a Chromebook-friendly (trackpad & touchscreen) workflow.
 
-## Goals
-- **Zero text coding:** Tune physics with sliders, wire switches to doors visually, and paint custom `16×16` retro pixel art directly inside the studio.
-- **Instant playtesting:** Flip between **Edit** and **Play** in one click at a crisp 60 FPS, complete with Mario Maker–style jump ghost trails.
-- **NES/SNES DNA:** Classic stompable enemies, `?` blocks, springs, and coins alongside Metroid-style arm cannons, breakable blocks, power-up pedestals, and interconnected rooms.
-- **Chromebook-first:** Runs directly in Chrome with touch- and trackpad-friendly tools and portable `.json` project files.
+## Live Demo (GitHub Pages)
+Once merged to `main` and GitHub Pages is set to **GitHub Actions** (Repo **Settings → Pages → Build and deployment → Source: GitHub Actions**), the studio auto-deploys to:
+
+`https://jpc0001.github.io/retro-platformer-studio/`
+
+## What's in the Phase 1 Prototype
+- **Level & World Editor:** Scrolling `16×16` pixel tilemap with Paint, Box Fill, Erase, Eyedropper, Pan, Zoom, Undo/Redo, 4 retro background themes, 3 playable starter levels (*Crateria Kingdom*, *Metroid Cavern*, *Sky Castle Run*), and a Mario Maker–style **Jump Trail**.
+- **60 FPS Mario + Metroid Engine:** Variable jump height, coyote time, jump buffering, stompable enemies (4 AI types), `?` Mystery Blocks, **Arm Cannon Blaster**, **Cracked Breakable Blocks**, **Power-Up Pedestals** (Arm Cannon, Space Jump Boots, Speed Dash Core), Springs, Checkpoints, Lava/Spikes, and an optional on-screen **Touch Pad** for Chromebook touchscreens.
+- **Live 16×16 Pixel Art Studio:** Repaint the Hero (`Idle`, `Run`, `Jump` with onion-skinning), Enemies, and Tiles using NES/SNES palettes, symmetry mirror, and flood fill—changes appear live in your level.
+- **Hero & Feel Lab:** Instant presets (*Mario × Metroid*, *Classic NES Mario*, *Super Metroid*, *Hyper Runner*) plus physics sliders and ability toggles.
+- **8-Bit Sound Lab:** Customizable procedural Web Audio API retro SFX (`Jump`, `Coin`, `Blaster`, `Block Break`, `Stomp`, `Spring`, `Power-Up`, `Hurt`, `Win`).
+- **Save & Load:** Autosaves in the browser and exports/imports clean `.json` project files.
+
+## Playtest Controls
+| Action | Keyboard | Touchscreen |
+| :--- | :--- | :--- |
+| Move | `←` `→` or `A` `D` | On-screen `◀` `▶` |
+| Jump / Climb | `Space`, `Z`, `W`, or `↑` | On-screen `JUMP` |
+| Fire Arm Cannon | `X` or `J` | On-screen `FIRE` |
+| Air Dash | `Shift` or `K` | On-screen `DASH` |
+| Flip Edit ↔ Play | `Tab` (`Esc` to exit play) | Top `PLAY` / `EDIT` button |
+| Restart Run | `R` | `↻ Restart` button |
+
+## Run Locally
+No build step or dependencies required—serve the repo root with any static HTTP server:
+
+```bash
+python3 -m http.server 8080
+```
+
+Then open `http://localhost:8080`.
 
 ## Documentation
 - [Requirements Spec & Design (v2)](docs/SPEC.md)
-
-## Roadmap
-- **Phase 1 (MVP):** 60 FPS Mario + Metroid runtime, scrolling level editor, live `16×16` pixel art editor, Hero Feel Lab, procedural 8-bit SFX, JSON save/load.
-- **Phase 2:** Multi-frame sprite animation with onion-skinning, interconnected rooms/warp pipes, moving platforms, visual switch-to-door wiring, full enemy designer.
-- **Phase 3:** Visual `WHEN → DO` rule cards, 8-bit chiptune loop maker, 1-click standalone `.html` game export.

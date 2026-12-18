@@ -1,0 +1,282 @@
+export const TILE_SIZE = 16;
+export const DEFAULT_COLS = 72;
+export const DEFAULT_ROWS = 18;
+
+export const TILES = {
+  EMPTY: 0,
+  GRASS: 1,
+  DIRT: 2,
+  BRICK: 3,
+  STONE: 4,
+  QUESTION: 5,
+  CRACKED: 6,
+  PLATFORM: 7,
+  LADDER: 8,
+  ICE: 9,
+  SPRING: 10,
+  SPIKE: 11,
+  LAVA: 12,
+  SPAWN: 20,
+  GOAL: 21,
+  COIN: 22,
+  CHECKPOINT: 23,
+  HEART: 24,
+  POWER_BLASTER: 25,
+  POWER_DOUBLEJUMP: 26,
+  POWER_DASH: 27,
+  ENEMY_WALKER: 30,
+  ENEMY_EDGE: 31,
+  ENEMY_HOPPER: 32,
+  ENEMY_FLYER: 33,
+};
+
+export const SOLID_TILES = new Set([
+  TILES.GRASS,
+  TILES.DIRT,
+  TILES.BRICK,
+  TILES.STONE,
+  TILES.QUESTION,
+  TILES.CRACKED,
+  TILES.ICE,
+]);
+
+export const ONEWAY_TILES = new Set([TILES.PLATFORM]);
+export const HAZARD_TILES = new Set([TILES.SPIKE, TILES.LAVA]);
+export const CLIMB_TILES = new Set([TILES.LADDER]);
+
+export const TILE_CATALOG = [
+  {
+    category: 'Terrain',
+    items: [
+      { id: TILES.GRASS, name: 'Grass Ground', sprite: 'grass' },
+      { id: TILES.DIRT, name: 'Earth Block', sprite: 'dirt' },
+      { id: TILES.BRICK, name: 'Mario Brick', sprite: 'brick' },
+      { id: TILES.STONE, name: 'Alien Stone', sprite: 'stone' },
+      { id: TILES.PLATFORM, name: 'One-Way Ledge', sprite: 'platform' },
+      { id: TILES.LADDER, name: 'Climb Ladder', sprite: 'ladder' },
+      { id: TILES.ICE, name: 'Slippery Ice', sprite: 'ice' },
+    ],
+  },
+  {
+    category: 'Mario & Metroid Blocks',
+    items: [
+      { id: TILES.QUESTION, name: '? Mystery Block', sprite: 'question' },
+      { id: TILES.CRACKED, name: 'Cracked Block (Blast!)', sprite: 'cracked' },
+      { id: TILES.SPRING, name: 'Bounce Spring', sprite: 'spring' },
+      { id: TILES.SPIKE, name: 'Spikes', sprite: 'spike' },
+      { id: TILES.LAVA, name: 'Magma Lava', sprite: 'lava' },
+    ],
+  },
+  {
+    category: 'Pickups & Goals',
+    items: [
+      { id: TILES.SPAWN, name: 'Hero Start', sprite: 'spawn', unique: true },
+      { id: TILES.GOAL, name: 'Goal Portal', sprite: 'goal' },
+      { id: TILES.COIN, name: 'Gold Coin', sprite: 'coin' },
+      { id: TILES.CHECKPOINT, name: 'Save Beacon', sprite: 'checkpoint' },
+      { id: TILES.HEART, name: 'Energy Heart', sprite: 'heart' },
+      { id: TILES.POWER_BLASTER, name: 'Arm Cannon Upgrade', sprite: 'power_blaster' },
+      { id: TILES.POWER_DOUBLEJUMP, name: 'Space Jump Boots', sprite: 'power_doublejump' },
+      { id: TILES.POWER_DASH, name: 'Speed Dash Core', sprite: 'power_dash' },
+    ],
+  },
+  {
+    category: 'Enemies',
+    items: [
+      { id: TILES.ENEMY_WALKER, name: 'Walker (Walls)', sprite: 'enemy_walker' },
+      { id: TILES.ENEMY_EDGE, name: 'Shell Patrol (Ledges)', sprite: 'enemy_edge' },
+      { id: TILES.ENEMY_HOPPER, name: 'Alien Hopper', sprite: 'enemy_hopper' },
+      { id: TILES.ENEMY_FLYER, name: 'Metroid Flyer', sprite: 'enemy_flyer' },
+    ],
+  },
+];
+
+export const TILE_BY_ID = Object.fromEntries(
+  TILE_CATALOG.flatMap((c) => c.items).map((item) => [item.id, item])
+);
+
+export const SPRITE_GROUPS = [
+  {
+    title: 'Hero (Auto-Animated)',
+    items: [
+      { key: 'hero_idle', name: 'Hero Idle', onionBase: null },
+      { key: 'hero_run', name: 'Hero Run', onionBase: 'hero_idle' },
+      { key: 'hero_jump', name: 'Hero Jump', onionBase: 'hero_idle' },
+    ],
+  },
+  {
+    title: 'Enemies',
+    items: [
+      { key: 'enemy_walker', name: 'Walker' },
+      { key: 'enemy_edge', name: 'Shell Patrol' },
+      { key: 'enemy_hopper', name: 'Hopper' },
+      { key: 'enemy_flyer', name: 'Metroid Flyer' },
+    ],
+  },
+  {
+    title: 'Blocks & Terrain',
+    items: [
+      { key: 'grass', name: 'Grass' },
+      { key: 'dirt', name: 'Earth' },
+      { key: 'brick', name: 'Brick' },
+      { key: 'stone', name: 'Alien Stone' },
+      { key: 'question', name: '? Block' },
+      { key: 'cracked', name: 'Cracked' },
+      { key: 'platform', name: 'One-Way' },
+      { key: 'ladder', name: 'Ladder' },
+      { key: 'ice', name: 'Ice' },
+      { key: 'spring', name: 'Spring' },
+      { key: 'spike', name: 'Spikes' },
+      { key: 'lava', name: 'Lava' },
+    ],
+  },
+  {
+    title: 'Pickups & Upgrades',
+    items: [
+      { key: 'coin', name: 'Coin' },
+      { key: 'goal', name: 'Goal Portal' },
+      { key: 'checkpoint', name: 'Save Beacon' },
+      { key: 'heart', name: 'Heart' },
+      { key: 'power_blaster', name: 'Arm Cannon' },
+      { key: 'power_doublejump', name: 'Jump Boots' },
+      { key: 'power_dash', name: 'Dash Core' },
+    ],
+  },
+];
+
+export const WORLD_THEMES = {
+  overworld: {
+    id: 'overworld',
+    name: 'Overworld',
+    swatch: '#4b9ae6',
+    skyTop: '#2e6ec8',
+    skyBottom: '#7dc0f7',
+    hillFar: '#3d7c66',
+    hillNear: '#2b6149',
+    stars: false,
+    clouds: true,
+  },
+  crateria: {
+    id: 'crateria',
+    name: 'Crateria',
+    swatch: '#1c3b52',
+    skyTop: '#0b1624',
+    skyBottom: '#1c3a50',
+    hillFar: '#162d3d',
+    hillNear: '#10202e',
+    stars: true,
+    clouds: false,
+  },
+  cavern: {
+    id: 'cavern',
+    name: 'Cavern',
+    swatch: '#2a2232',
+    skyTop: '#12101a',
+    skyBottom: '#221d30',
+    hillFar: '#1b1826',
+    hillNear: '#14111d',
+    stars: false,
+    clouds: false,
+  },
+  castle: {
+    id: 'castle',
+    name: 'Volcano',
+    swatch: '#5e2320',
+    skyTop: '#1c0b0c',
+    skyBottom: '#4b1a19',
+    hillFar: '#331214',
+    hillNear: '#240c0f',
+    stars: false,
+    clouds: false,
+  },
+};
+
+export const PHYSICS_PRESETS = [
+  {
+    id: 'mario_metroid',
+    name: 'Mario × Metroid',
+    desc: 'Crisp Mario jump + stomp with Metroid blaster ready to unlock.',
+    physics: {
+      runSpeed: 155,
+      jumpPower: 345,
+      gravity: 980,
+      airControl: 85,
+      maxHp: 3,
+      stomp: true,
+      blaster: false,
+      doubleJump: false,
+      wallJump: true,
+      airDash: false,
+    },
+  },
+  {
+    id: 'classic_mario',
+    name: 'Classic NES Mario',
+    desc: 'Snappy ground run, variable jump height, classic head stomps.',
+    physics: {
+      runSpeed: 165,
+      jumpPower: 355,
+      gravity: 1080,
+      airControl: 75,
+      maxHp: 3,
+      stomp: true,
+      blaster: false,
+      doubleJump: false,
+      wallJump: false,
+      airDash: false,
+    },
+  },
+  {
+    id: 'super_metroid',
+    name: 'Super Metroid',
+    desc: 'Floatier high leaps, Arm Cannon online, and wall kicks.',
+    physics: {
+      runSpeed: 150,
+      jumpPower: 355,
+      gravity: 820,
+      airControl: 90,
+      maxHp: 5,
+      stomp: false,
+      blaster: true,
+      doubleJump: true,
+      wallJump: true,
+      airDash: false,
+    },
+  },
+  {
+    id: 'speedrunner',
+    name: 'Hyper Runner',
+    desc: 'Fast movement, double jump, wall jump, and air dash unlocked!',
+    physics: {
+      runSpeed: 205,
+      jumpPower: 375,
+      gravity: 1060,
+      airControl: 100,
+      maxHp: 4,
+      stomp: true,
+      blaster: true,
+      doubleJump: true,
+      wallJump: true,
+      airDash: true,
+    },
+  },
+];
+
+export const COLOR_PALETTES = {
+  nes: [
+    '#0f1117', '#424756', '#8d95a6', '#f4f1ea',
+    '#b81d24', '#e84138', '#ff8c42', '#ffd23f',
+    '#226f41', '#38a852', '#7be05a', '#268b8c',
+    '#1d4e9e', '#3c8ce7', '#73c8ff', '#a85d34',
+    '#d98b54', '#f7c59f', '#6b3b28', '#9a4f78',
+    '#d95b96', '#ff9ec7', '#543864', '#8e62b5',
+  ],
+  snes: [
+    '#141013', '#3b2d38', '#736572', '#ede5dc',
+    '#8f1d2c', '#d63447', '#f57b51', '#f6c90e',
+    '#1e6248', '#2da46e', '#8ce06c', '#1c7c8c',
+    '#204999', '#3f84e5', '#7fd4ff', '#6e3f28',
+    '#b36a3c', '#f2bd8b', '#4d2b3b', '#9c3f6b',
+    '#e36397', '#ffc2d9', '#3f3063', '#7f6bc4',
+  ],
+};
