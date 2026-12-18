@@ -1,0 +1,436 @@
+import { TILE_SIZE, TILES, TILE_BY_ID } from './constants.js';
+import { drawWorldBackground } from './engine.js';
+
+export class LevelEditor {
+  constructor({ canvas, store, spriteRenderer, onSelectTile, onHoverCoord, onToolChange, onZoomChange }) {
+    this.canvas = canvas;
+    this.store = store;
+    this.spriteRenderer = spriteRenderer;
+    this.onSelectTile = onSelectTile || (() => {});
+    this.onHoverCoord = onHoverCoord || (() => {});
+    this.onToolChange = onToolChange || (() => {});
+    this.onZoomChange = onZoomChange || (() => {});
+
+    this.tool = 'paint';
+    this.selectedTile = TILES.GRASS;
+    this.zoom = 2.5;
+    this.camX = 0;
+    this.camY = 0;
+    this.showGrid = true;
+    this.showGhost = true;
+
+    this.spacePanning = false;
+    this.activePointerId = null;
+    this.activeAction = null; // 'paint' | 'erase' | 'box' | 'pan'
+    this.panStart = null;
+    this.lastCell = null;
+    this.boxStart = null;
+    this.hoverCell = null;
+    this.historyPushedForStroke = false;
+
+    this.bindEvents();
+  }
+
+  setTool(tool) {
+    this.tool = tool;
+    this.updateCursor();
+  }
+
+  setSelectedTile(tileId) {
+    this.selectedTile = tileId;
+  }
+
+  setZoom(nextZoom, anchorX = null, anchorY = null) {
+    const prevZoom = this.zoom;
+    const clamped = Math.max(1.25, Math.min(4.5, nextZoom));
+    this.zoom = Math.round(clamped * 20) / 20;
+    const viewW = this.canvas.clientWidth || 800;
+    const viewH = this.canvas.clientHeight || 450;
+    const ax = anchorX === null ? viewW / 2 : anchorX;
+    const ay = anchorY === null ? viewH / 2 : anchorY;
+
+    if (prevZoom > 0 && this.zoom !== prevZoom) {
+      const ratio = this.zoom / prevZoom;
+      this.camX = (ax + this.camX) * ratio - ax;
+      this.camY = (ay + this.camY) * ratio - ay;
+    }
+
+    this.clampCamera();
+    this.onZoomChange(this.zoom);
+    return this.zoom;
+  }
+
+  setSpacePanning(active) {
+    this.spacePanning = active;
+    this.updateCursor();
+  }
+
+  cancelStroke() {
+    if (this.activePointerId !== null) {
+      try {
+        this.canvas.releasePointerCapture(this.activePointerId);
+      } catch {
+        // ignore if already released
+      }
+    }
+    if (this.historyPushedForStroke) {
+      this.store.notify('level-edit');
+    }
+    this.activePointerId = null;
+    this.activeAction = null;
+    this.panStart = null;
+    this.lastCell = null;
+    this.boxStart = null;
+    this.historyPushedForStroke = false;
+  }
+
+  updateCursor() {
+    if (this.tool === 'pan' || this.spacePanning) {
+      this.canvas.classList.add('pan-cursor');
+    } else {
+      this.canvas.classList.remove('pan-cursor');
+    }
+  }
+
+  clampCamera() {
+    const project = this.store.project;
+    const worldW = project.cols * TILE_SIZE * this.zoom;
+    const worldH = project.rows * TILE_SIZE * this.zoom;
+    const viewW = this.canvas.clientWidth || 800;
+    const viewH = this.canvas.clientHeight || 450;
+
+    const maxX = Math.max(0, worldW - viewW + 96);
+    const maxY = Math.max(0, worldH - viewH + 64);
+    this.camX = Math.max(-48, Math.min(maxX, this.camX));
+    this.camY = Math.max(-32, Math.min(maxY, this.camY));
+  }
+
+  screenToCell(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const wx = (sx + Math.floor(this.camX)) / this.zoom;
+    const wy = (sy + Math.floor(this.camY)) / this.zoom;
+    return {
+      c: Math.floor(wx / TILE_SIZE),
+      r: Math.floor(wy / TILE_SIZE),
+      sx,
+      sy,
+    };
+  }
+
+  bindEvents() {
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // Two-finger trackpad scroll to pan, smooth proportional pinch-zoom anchored at cursor
+    this.canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.canvas.classList.contains('playing-cursor')) return;
+        e.preventDefault();
+        if (e.ctrlKey || e.metaKey) {
+          const rect = this.canvas.getBoundingClientRect();
+          const sx = e.clientX - rect.left;
+          const sy = e.clientY - rect.top;
+          const factor = Math.exp(-e.deltaY * 0.004);
+          this.setZoom(this.zoom * factor, sx, sy);
+        } else {
+          this.camX += e.deltaX;
+          this.camY += e.deltaY;
+          this.clampCamera();
+        }
+      },
+      { passive: false }
+    );
+
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (this.canvas.classList.contains('playing-cursor')) return;
+      if (this.activePointerId !== null) return; // isolate single active touch/pointer
+      if (e.button > 2) return; // ignore extra mouse side buttons
+
+      const pos = this.screenToCell(e.clientX, e.clientY);
+      this.hoverCell = { c: pos.c, r: pos.r };
+
+      if (this.tool === 'pick' && e.button === 0 && !this.spacePanning) {
+        this.pickTile(pos.c, pos.r);
+        return;
+      }
+
+      this.activePointerId = e.pointerId;
+      this.historyPushedForStroke = false;
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore capture errors
+      }
+
+      if (e.button === 1 || this.tool === 'pan' || this.spacePanning) {
+        this.activeAction = 'pan';
+        this.panStart = { x: e.clientX, y: e.clientY, camX: this.camX, camY: this.camY };
+        return;
+      }
+
+      if (e.button === 2 || this.tool === 'erase') {
+        this.activeAction = 'erase';
+        this.paintCell(pos.c, pos.r, TILES.EMPTY);
+        this.lastCell = { c: pos.c, r: pos.r };
+        return;
+      }
+
+      if (this.tool === 'box') {
+        this.activeAction = 'box';
+        this.boxStart = { c: pos.c, r: pos.r };
+        return;
+      }
+
+      this.activeAction = 'paint';
+      this.paintCell(pos.c, pos.r, this.selectedTile);
+      this.lastCell = { c: pos.c, r: pos.r };
+    });
+
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (this.canvas.classList.contains('playing-cursor')) return;
+      if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
+
+      const pos = this.screenToCell(e.clientX, e.clientY);
+      this.hoverCell = { c: pos.c, r: pos.r };
+      const p = this.store.project;
+      const inBounds = pos.c >= 0 && pos.c < p.cols && pos.r >= 0 && pos.r < p.rows;
+      this.onHoverCoord(inBounds ? pos.c : null, inBounds ? pos.r : null);
+
+      if (this.activePointerId === null) return;
+
+      if (this.activeAction === 'pan' && this.panStart) {
+        this.camX = this.panStart.camX - (e.clientX - this.panStart.x);
+        this.camY = this.panStart.camY - (e.clientY - this.panStart.y);
+        this.clampCamera();
+        return;
+      }
+
+      if (this.activeAction === 'paint' || this.activeAction === 'erase') {
+        const tile = this.activeAction === 'erase' ? TILES.EMPTY : this.selectedTile;
+        if (this.lastCell) {
+          this.paintLine(this.lastCell.c, this.lastCell.r, pos.c, pos.r, tile);
+        } else {
+          this.paintCell(pos.c, pos.r, tile);
+        }
+        this.lastCell = { c: pos.c, r: pos.r };
+      }
+    });
+
+    const finishStroke = (e) => {
+      if (this.activePointerId === null || e.pointerId !== this.activePointerId) return;
+      if (this.activeAction === 'box' && this.boxStart && this.hoverCell) {
+        this.fillBox(this.boxStart, this.hoverCell, this.selectedTile);
+      }
+      this.cancelStroke();
+    };
+
+    this.canvas.addEventListener('pointerup', finishStroke);
+    this.canvas.addEventListener('pointercancel', finishStroke);
+    this.canvas.addEventListener('pointerleave', () => {
+      if (this.activePointerId === null) {
+        this.hoverCell = null;
+        this.onHoverCoord(null, null);
+      }
+    });
+  }
+
+  ensureHistoryPushed() {
+    if (!this.historyPushedForStroke) {
+      this.store.pushHistory();
+      this.historyPushedForStroke = true;
+    }
+  }
+
+  paintCell(c, r, tileId) {
+    const p = this.store.project;
+    if (r < 0 || r >= p.rows || c < 0 || c >= p.cols) return;
+    if (p.grid[r][c] === tileId) return;
+
+    this.ensureHistoryPushed();
+
+    // Enforce unique tiles (e.g. only one Hero Spawn)
+    const info = TILE_BY_ID[tileId];
+    if (info && info.unique) {
+      for (let rr = 0; rr < p.rows; rr++) {
+        for (let cc = 0; cc < p.cols; cc++) {
+          if (p.grid[rr][cc] === tileId) p.grid[rr][cc] = TILES.EMPTY;
+        }
+      }
+    }
+
+    p.grid[r][c] = tileId;
+  }
+
+  paintLine(c0, r0, c1, r1, tileId) {
+    const dc = Math.abs(c1 - c0);
+    const dr = Math.abs(r1 - r0);
+    const sc = c0 < c1 ? 1 : -1;
+    const sr = r0 < r1 ? 1 : -1;
+    let err = dc - dr;
+    let c = c0;
+    let r = r0;
+    while (true) {
+      this.paintCell(c, r, tileId);
+      if (c === c1 && r === r1) break;
+      const e2 = 2 * err;
+      if (e2 > -dr) { err -= dr; c += sc; }
+      if (e2 < dc) { err += dc; r += sr; }
+    }
+  }
+
+  fillBox(a, b, tileId) {
+    const p = this.store.project;
+    const cMin = Math.max(0, Math.min(a.c, b.c));
+    const cMax = Math.min(p.cols - 1, Math.max(a.c, b.c));
+    const rMin = Math.max(0, Math.min(a.r, b.r));
+    const rMax = Math.min(p.rows - 1, Math.max(a.r, b.r));
+    if (cMin > cMax || rMin > rMax) return;
+
+    const info = TILE_BY_ID[tileId];
+    if (info && info.unique) {
+      const clampedC = Math.max(0, Math.min(p.cols - 1, b.c));
+      const clampedR = Math.max(0, Math.min(p.rows - 1, b.r));
+      this.paintCell(clampedC, clampedR, tileId);
+      return;
+    }
+
+    for (let r = rMin; r <= rMax; r++) {
+      for (let c = cMin; c <= cMax; c++) {
+        this.paintCell(c, r, tileId);
+      }
+    }
+  }
+
+  pickTile(c, r) {
+    const p = this.store.project;
+    if (r < 0 || r >= p.rows || c < 0 || c >= p.cols) return;
+    const t = p.grid[r][c];
+    if (t !== TILES.EMPTY && TILE_BY_ID[t]) {
+      this.selectedTile = t;
+      this.onSelectTile(t);
+      this.setTool('paint');
+      this.onToolChange('paint');
+    }
+  }
+
+  render(ctx, viewW, viewH, ghostTrail = [], time = 0) {
+    const p = this.store.project;
+    this.clampCamera();
+
+    drawWorldBackground(ctx, p.theme, this.camX, viewW, viewH, time);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.translate(-Math.floor(this.camX), -Math.floor(this.camY));
+    ctx.scale(this.zoom, this.zoom);
+
+    const worldW = p.cols * TILE_SIZE;
+    const worldH = p.rows * TILE_SIZE;
+
+    // Subtle world bounds border
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 1 / this.zoom;
+    ctx.strokeRect(0, 0, worldW, worldH);
+
+    // Draw tile grid + NES/SNES screen guides (every 20 tiles)
+    if (this.showGrid) {
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1 / this.zoom;
+      for (let c = 1; c < p.cols; c++) {
+        ctx.moveTo(c * TILE_SIZE, 0);
+        ctx.lineTo(c * TILE_SIZE, worldH);
+      }
+      for (let r = 1; r < p.rows; r++) {
+        ctx.moveTo(0, r * TILE_SIZE);
+        ctx.lineTo(worldW, r * TILE_SIZE);
+      }
+      ctx.stroke();
+
+      // Screen divider guides
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(230, 168, 37, 0.22)';
+      ctx.beginPath();
+      for (let c = 20; c < p.cols; c += 20) {
+        ctx.moveTo(c * TILE_SIZE, 0);
+        ctx.lineTo(c * TILE_SIZE, worldH);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw visible tiles
+    const startC = Math.max(0, Math.floor(this.camX / (TILE_SIZE * this.zoom)) - 1);
+    const endC = Math.min(p.cols - 1, Math.ceil((this.camX + viewW) / (TILE_SIZE * this.zoom)) + 1);
+    const startR = Math.max(0, Math.floor(this.camY / (TILE_SIZE * this.zoom)) - 1);
+    const endR = Math.min(p.rows - 1, Math.ceil((this.camY + viewH) / (TILE_SIZE * this.zoom)) + 1);
+
+    for (let r = startR; r <= endR; r++) {
+      for (let c = startC; c <= endC; c++) {
+        const t = p.grid[r][c];
+        if (t === TILES.EMPTY) continue;
+        const info = TILE_BY_ID[t];
+        if (!info) continue;
+        const spr = this.spriteRenderer.getCanvas(info.sprite);
+        if (spr) {
+          ctx.drawImage(spr, c * TILE_SIZE, r * TILE_SIZE);
+        }
+      }
+    }
+
+    // Mario Maker Jump Ghost Trail from last playtest!
+    if (this.showGhost && ghostTrail && ghostTrail.length > 1) {
+      for (let i = 0; i < ghostTrail.length; i++) {
+        const pt = ghostTrail[i];
+        const alpha = 0.2 + (i / ghostTrail.length) * 0.55;
+        ctx.fillStyle = pt.air
+          ? `rgba(255, 210, 63, ${alpha.toFixed(2)})`
+          : `rgba(115, 200, 255, ${(alpha * 0.7).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.air ? 2.4 : 1.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Box fill live preview
+    if (this.activePointerId !== null && this.activeAction === 'box' && this.boxStart && this.hoverCell) {
+      const cMin = Math.max(0, Math.min(this.boxStart.c, this.hoverCell.c));
+      const cMax = Math.min(p.cols - 1, Math.max(this.boxStart.c, this.hoverCell.c));
+      const rMin = Math.max(0, Math.min(this.boxStart.r, this.hoverCell.r));
+      const rMax = Math.min(p.rows - 1, Math.max(this.boxStart.r, this.hoverCell.r));
+      ctx.fillStyle = 'rgba(230, 168, 37, 0.22)';
+      ctx.strokeStyle = '#ffd23f';
+      ctx.lineWidth = 1.5 / this.zoom;
+      ctx.fillRect(cMin * TILE_SIZE, rMin * TILE_SIZE, (cMax - cMin + 1) * TILE_SIZE, (rMax - rMin + 1) * TILE_SIZE);
+      ctx.strokeRect(cMin * TILE_SIZE, rMin * TILE_SIZE, (cMax - cMin + 1) * TILE_SIZE, (rMax - rMin + 1) * TILE_SIZE);
+    } else if (
+      this.hoverCell &&
+      this.tool !== 'pan' &&
+      !this.spacePanning &&
+      this.hoverCell.c >= 0 &&
+      this.hoverCell.c < p.cols &&
+      this.hoverCell.r >= 0 &&
+      this.hoverCell.r < p.rows
+    ) {
+      const x = this.hoverCell.c * TILE_SIZE;
+      const y = this.hoverCell.r * TILE_SIZE;
+      if (this.tool === 'paint' || this.tool === 'box') {
+        const info = TILE_BY_ID[this.selectedTile];
+        const spr = info && this.spriteRenderer.getCanvas(info.sprite);
+        if (spr) {
+          ctx.globalAlpha = 0.55;
+          ctx.drawImage(spr, x, y);
+          ctx.globalAlpha = 1;
+        }
+      }
+      ctx.strokeStyle = this.tool === 'erase' ? '#ff6b66' : '#ffd23f';
+      ctx.lineWidth = 1.5 / this.zoom;
+      ctx.strokeRect(x, y, TILE_SIZE, TILE_SIZE);
+    }
+
+    ctx.restore();
+  }
+}
