@@ -19,10 +19,11 @@ Once merged to `main` and GitHub Pages is set to **GitHub Actions** (Repo **Sett
 | Action | Keyboard | Touchscreen |
 | :--- | :--- | :--- |
 | Move | `←` `→` or `A` `D` | On-screen `◀` `▶` |
-| Jump / Climb | `Space`, `Z`, `W`, or `↑` | On-screen `JUMP` |
+| Climb Ladder / Drop Ledge | `↑` `↓` or `W` `S` | On-screen `▲` `▼` |
+| Jump | `Space`, `Z`, `W`, or `↑` | On-screen `JUMP` |
 | Fire Arm Cannon | `X` or `J` | On-screen `FIRE` |
 | Air Dash | `Shift` or `K` | On-screen `DASH` |
-| Flip Edit ↔ Play | `Tab` (`Esc` to exit play) | Top `PLAY` / `EDIT` button |
+| Flip Edit ↔ Play | `P` or `Ctrl+Enter` (`Esc` to exit play) | Top `PLAY` / `EDIT` button |
 | Restart Run | `R` | `↻ Restart` button |
 
 ## Run Locally

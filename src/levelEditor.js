@@ -2,13 +2,14 @@ import { TILE_SIZE, TILES, TILE_BY_ID } from './constants.js';
 import { drawWorldBackground } from './engine.js';
 
 export class LevelEditor {
-  constructor({ canvas, store, spriteRenderer, onSelectTile, onHoverCoord, onToolChange }) {
+  constructor({ canvas, store, spriteRenderer, onSelectTile, onHoverCoord, onToolChange, onZoomChange }) {
     this.canvas = canvas;
     this.store = store;
     this.spriteRenderer = spriteRenderer;
     this.onSelectTile = onSelectTile || (() => {});
     this.onHoverCoord = onHoverCoord || (() => {});
     this.onToolChange = onToolChange || (() => {});
+    this.onZoomChange = onZoomChange || (() => {});
 
     this.tool = 'paint';
     this.selectedTile = TILES.GRASS;
@@ -19,7 +20,7 @@ export class LevelEditor {
     this.showGhost = true;
 
     this.spacePanning = false;
-    this.isPointerDown = false;
+    this.activePointerId = null;
     this.activeAction = null; // 'paint' | 'erase' | 'box' | 'pan'
     this.panStart = null;
     this.lastCell = null;
@@ -39,15 +40,48 @@ export class LevelEditor {
     this.selectedTile = tileId;
   }
 
-  setZoom(nextZoom) {
-    this.zoom = Math.max(1.25, Math.min(4.5, Math.round(nextZoom * 4) / 4));
+  setZoom(nextZoom, anchorX = null, anchorY = null) {
+    const prevZoom = this.zoom;
+    const clamped = Math.max(1.25, Math.min(4.5, nextZoom));
+    this.zoom = Math.round(clamped * 20) / 20;
+    const viewW = this.canvas.clientWidth || 800;
+    const viewH = this.canvas.clientHeight || 450;
+    const ax = anchorX === null ? viewW / 2 : anchorX;
+    const ay = anchorY === null ? viewH / 2 : anchorY;
+
+    if (prevZoom > 0 && this.zoom !== prevZoom) {
+      const ratio = this.zoom / prevZoom;
+      this.camX = (ax + this.camX) * ratio - ax;
+      this.camY = (ay + this.camY) * ratio - ay;
+    }
+
     this.clampCamera();
+    this.onZoomChange(this.zoom);
     return this.zoom;
   }
 
   setSpacePanning(active) {
     this.spacePanning = active;
     this.updateCursor();
+  }
+
+  cancelStroke() {
+    if (this.activePointerId !== null) {
+      try {
+        this.canvas.releasePointerCapture(this.activePointerId);
+      } catch {
+        // ignore if already released
+      }
+    }
+    if (this.historyPushedForStroke) {
+      this.store.notify('level-edit');
+    }
+    this.activePointerId = null;
+    this.activeAction = null;
+    this.panStart = null;
+    this.lastCell = null;
+    this.boxStart = null;
+    this.historyPushedForStroke = false;
   }
 
   updateCursor() {
@@ -75,8 +109,8 @@ export class LevelEditor {
     const rect = this.canvas.getBoundingClientRect();
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
-    const wx = (sx + this.camX) / this.zoom;
-    const wy = (sy + this.camY) / this.zoom;
+    const wx = (sx + Math.floor(this.camX)) / this.zoom;
+    const wy = (sy + Math.floor(this.camY)) / this.zoom;
     return {
       c: Math.floor(wx / TILE_SIZE),
       r: Math.floor(wy / TILE_SIZE),
@@ -88,17 +122,18 @@ export class LevelEditor {
   bindEvents() {
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    // Two-finger trackpad scroll to pan smoothly on Chromebooks
+    // Two-finger trackpad scroll to pan, smooth proportional pinch-zoom anchored at cursor
     this.canvas.addEventListener(
       'wheel',
       (e) => {
         if (this.canvas.classList.contains('playing-cursor')) return;
         e.preventDefault();
         if (e.ctrlKey || e.metaKey) {
-          const delta = e.deltaY < 0 ? 0.25 : -0.25;
-          this.setZoom(this.zoom + delta);
-          const el = document.getElementById('zoom-readout');
-          if (el) el.textContent = `${this.zoom.toFixed(2).replace(/\.00$/, '')}×`;
+          const rect = this.canvas.getBoundingClientRect();
+          const sx = e.clientX - rect.left;
+          const sy = e.clientY - rect.top;
+          const factor = Math.exp(-e.deltaY * 0.004);
+          this.setZoom(this.zoom * factor, sx, sy);
         } else {
           this.camX += e.deltaX;
           this.camY += e.deltaY;
@@ -110,13 +145,25 @@ export class LevelEditor {
 
     this.canvas.addEventListener('pointerdown', (e) => {
       if (this.canvas.classList.contains('playing-cursor')) return;
-      this.canvas.setPointerCapture(e.pointerId);
+      if (this.activePointerId !== null) return; // isolate single active touch/pointer
+      if (e.button > 2) return; // ignore extra mouse side buttons
+
       const pos = this.screenToCell(e.clientX, e.clientY);
       this.hoverCell = { c: pos.c, r: pos.r };
-      this.isPointerDown = true;
-      this.historyPushedForStroke = false;
 
-      // Right click or middle click convenience on mice, while keeping left/touch 100% tool-driven
+      if (this.tool === 'pick' && e.button === 0 && !this.spacePanning) {
+        this.pickTile(pos.c, pos.r);
+        return;
+      }
+
+      this.activePointerId = e.pointerId;
+      this.historyPushedForStroke = false;
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore capture errors
+      }
+
       if (e.button === 1 || this.tool === 'pan' || this.spacePanning) {
         this.activeAction = 'pan';
         this.panStart = { x: e.clientX, y: e.clientY, camX: this.camX, camY: this.camY };
@@ -127,12 +174,6 @@ export class LevelEditor {
         this.activeAction = 'erase';
         this.paintCell(pos.c, pos.r, TILES.EMPTY);
         this.lastCell = { c: pos.c, r: pos.r };
-        return;
-      }
-
-      if (this.tool === 'pick') {
-        this.pickTile(pos.c, pos.r);
-        this.isPointerDown = false;
         return;
       }
 
@@ -149,11 +190,15 @@ export class LevelEditor {
 
     this.canvas.addEventListener('pointermove', (e) => {
       if (this.canvas.classList.contains('playing-cursor')) return;
+      if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
+
       const pos = this.screenToCell(e.clientX, e.clientY);
       this.hoverCell = { c: pos.c, r: pos.r };
-      this.onHoverCoord(pos.c, pos.r);
+      const p = this.store.project;
+      const inBounds = pos.c >= 0 && pos.c < p.cols && pos.r >= 0 && pos.r < p.rows;
+      this.onHoverCoord(inBounds ? pos.c : null, inBounds ? pos.r : null);
 
-      if (!this.isPointerDown) return;
+      if (this.activePointerId === null) return;
 
       if (this.activeAction === 'pan' && this.panStart) {
         this.camX = this.panStart.camX - (e.clientX - this.panStart.x);
@@ -173,26 +218,21 @@ export class LevelEditor {
       }
     });
 
-    const finishStroke = () => {
-      if (!this.isPointerDown) return;
+    const finishStroke = (e) => {
+      if (this.activePointerId === null || e.pointerId !== this.activePointerId) return;
       if (this.activeAction === 'box' && this.boxStart && this.hoverCell) {
         this.fillBox(this.boxStart, this.hoverCell, this.selectedTile);
       }
-      if (this.historyPushedForStroke) {
-        this.store.notify('level-edit');
-      }
-      this.isPointerDown = false;
-      this.activeAction = null;
-      this.panStart = null;
-      this.lastCell = null;
-      this.boxStart = null;
-      this.historyPushedForStroke = false;
+      this.cancelStroke();
     };
 
     this.canvas.addEventListener('pointerup', finishStroke);
     this.canvas.addEventListener('pointercancel', finishStroke);
     this.canvas.addEventListener('pointerleave', () => {
-      if (!this.isPointerDown) this.hoverCell = null;
+      if (this.activePointerId === null) {
+        this.hoverCell = null;
+        this.onHoverCoord(null, null);
+      }
     });
   }
 
@@ -250,7 +290,9 @@ export class LevelEditor {
 
     const info = TILE_BY_ID[tileId];
     if (info && info.unique) {
-      this.paintCell(b.c, b.r, tileId);
+      const clampedC = Math.max(0, Math.min(p.cols - 1, b.c));
+      const clampedR = Math.max(0, Math.min(p.rows - 1, b.r));
+      this.paintCell(clampedC, clampedR, tileId);
       return;
     }
 
@@ -354,7 +396,7 @@ export class LevelEditor {
     }
 
     // Box fill live preview
-    if (this.isPointerDown && this.activeAction === 'box' && this.boxStart && this.hoverCell) {
+    if (this.activePointerId !== null && this.activeAction === 'box' && this.boxStart && this.hoverCell) {
       const cMin = Math.max(0, Math.min(this.boxStart.c, this.hoverCell.c));
       const cMax = Math.min(p.cols - 1, Math.max(this.boxStart.c, this.hoverCell.c));
       const rMin = Math.max(0, Math.min(this.boxStart.r, this.hoverCell.r));

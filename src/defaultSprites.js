@@ -592,12 +592,13 @@ export class SpriteRenderer {
     }
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, TILE_SIZE, TILE_SIZE);
+    if (!Array.isArray(grid)) return canvas;
     for (let y = 0; y < TILE_SIZE; y++) {
       const row = grid[y];
-      if (!row) continue;
+      if (!Array.isArray(row)) continue;
       for (let x = 0; x < TILE_SIZE; x++) {
         const color = row[x];
-        if (color) {
+        if (typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)) {
           ctx.fillStyle = color;
           ctx.fillRect(x, y, 1, 1);
         }

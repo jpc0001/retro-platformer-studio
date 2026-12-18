@@ -146,7 +146,8 @@ export function buildCavernLevel() {
   setTile(g, 37, 11, TILES.ENEMY_EDGE);
   setTile(g, 41, 11, TILES.SPIKE);
 
-  // Upper secret tunnel with cracked blocks
+  // Upper secret tunnel with cracked blocks (reachable via stepping ledge)
+  fillRect(g, 31, 9, 3, 1, TILES.PLATFORM);
   fillRect(g, 35, 6, 12, 1, TILES.STONE);
   fillRect(g, 35, 3, 1, 3, TILES.CRACKED);
   setTile(g, 38, 5, TILES.COIN);

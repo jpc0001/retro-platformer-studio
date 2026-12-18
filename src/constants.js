@@ -191,6 +191,8 @@ export const WORLD_THEMES = {
   },
 };
 
+export const VALID_TILE_IDS = new Set(Object.values(TILES));
+
 export const PHYSICS_PRESETS = [
   {
     id: 'mario_metroid',
@@ -198,7 +200,7 @@ export const PHYSICS_PRESETS = [
     desc: 'Crisp Mario jump + stomp with Metroid blaster ready to unlock.',
     physics: {
       runSpeed: 155,
-      jumpPower: 345,
+      jumpPower: 354,
       gravity: 980,
       airControl: 85,
       maxHp: 3,

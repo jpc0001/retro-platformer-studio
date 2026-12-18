@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Retro Platformer Studio — NES/SNES 2D Game Maker</title>
   <meta name="description" content="A no-code retro pixel-art 2D platformer studio inspired by NES/SNES Mario and Metroid. Paint custom sprites, design scrolling levels, tune physics, and playtest instantly." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f232e'/%3E%3Crect x='2' y='2' width='12' height='8' rx='1' fill='%23268b8c'/%3E%3Crect x='4' y='4' width='8' height='4' fill='%23ffd23f'/%3E%3Ccircle cx='5' cy='13' r='1.5' fill='%23e84138'/%3E%3Ccircle cx='11' cy='13' r='1.5' fill='%232ca36c'/%3E%3C/svg%3E" />
@@ -36,19 +36,19 @@
         />
 
         <nav class="mode-tabs" role="tablist" aria-label="Studio Modes">
-          <button id="tab-level" class="tab-btn active" role="tab" aria-selected="true" data-tab="level">
+          <button id="tab-level" class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-level" data-tab="level">
             <span class="tab-icon" aria-hidden="true">▤</span>
             <span>Level</span>
           </button>
-          <button id="tab-art" class="tab-btn" role="tab" aria-selected="false" data-tab="art">
+          <button id="tab-art" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-art" data-tab="art">
             <span class="tab-icon" aria-hidden="true">▦</span>
             <span>Pixel Art</span>
           </button>
-          <button id="tab-feel" class="tab-btn" role="tab" aria-selected="false" data-tab="feel">
+          <button id="tab-feel" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-feel" data-tab="feel">
             <span class="tab-icon" aria-hidden="true">⚙</span>
             <span>Hero &amp; Feel</span>
           </button>
-          <button id="tab-sound" class="tab-btn" role="tab" aria-selected="false" data-tab="sound">
+          <button id="tab-sound" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-sound" data-tab="sound">
             <span class="tab-icon" aria-hidden="true">♪</span>
             <span>Sounds</span>
           </button>
@@ -56,7 +56,7 @@
       </div>
 
       <div class="topbar-center">
-        <button id="btn-play-toggle" class="play-btn" title="Playtest your level (Tab)">
+        <button id="btn-play-toggle" class="play-btn" title="Playtest your level (P or Ctrl+Enter)">
           <span id="play-btn-icon" aria-hidden="true">▶</span>
           <span id="play-btn-label">PLAY</span>
         </button>
@@ -79,65 +79,67 @@
     <!-- Main Studio Workspace -->
     <main class="workspace">
       <!-- ===================== 1. LEVEL STUDIO & PLAYTEST ===================== -->
-      <section id="panel-level" class="studio-panel active" aria-label="Level Editor and Playtest">
+      <section id="panel-level" class="studio-panel active" role="tabpanel" aria-labelledby="tab-level">
         <!-- Left Palette Sidebar -->
         <aside id="level-sidebar" class="sidebar" aria-label="Level Tools and Tiles">
-          <div class="sidebar-section">
+          <div class="sidebar-section sidebar-sticky-tools">
             <div class="section-header">
               <span class="section-label">TOOLS</span>
               <span class="hint-key">Tap or Click</span>
             </div>
             <div class="tool-grid" role="toolbar" aria-label="Drawing tools">
-              <button id="tool-paint" class="tool-btn active" data-tool="paint" title="Paint tile (B)">
-                <span class="tool-glyph">✎</span>
+              <button id="tool-paint" class="tool-btn active" data-tool="paint" aria-pressed="true" title="Paint tile (B)">
+                <span class="tool-glyph" aria-hidden="true">✎</span>
                 <span class="tool-name">Paint</span>
               </button>
-              <button id="tool-box" class="tool-btn" data-tool="box" title="Rectangle fill (R)">
-                <span class="tool-glyph">▭</span>
+              <button id="tool-box" class="tool-btn" data-tool="box" aria-pressed="false" title="Rectangle fill (R)">
+                <span class="tool-glyph" aria-hidden="true">▭</span>
                 <span class="tool-name">Box</span>
               </button>
-              <button id="tool-erase" class="tool-btn" data-tool="erase" title="Erase tile (E)">
-                <span class="tool-glyph">⌫</span>
+              <button id="tool-erase" class="tool-btn" data-tool="erase" aria-pressed="false" title="Erase tile (E)">
+                <span class="tool-glyph" aria-hidden="true">⌫</span>
                 <span class="tool-name">Erase</span>
               </button>
-              <button id="tool-pick" class="tool-btn" data-tool="pick" title="Pick tile from map (I)">
-                <span class="tool-glyph">⌖</span>
+              <button id="tool-pick" class="tool-btn" data-tool="pick" aria-pressed="false" title="Pick tile from map (I)">
+                <span class="tool-glyph" aria-hidden="true">⌖</span>
                 <span class="tool-name">Pick</span>
               </button>
-              <button id="tool-pan" class="tool-btn" data-tool="pan" title="Drag to pan map (Space)">
-                <span class="tool-glyph">✥</span>
+              <button id="tool-pan" class="tool-btn" data-tool="pan" aria-pressed="false" title="Drag to pan map (Space)">
+                <span class="tool-glyph" aria-hidden="true">✥</span>
                 <span class="tool-name">Pan</span>
               </button>
             </div>
           </div>
 
-          <div class="sidebar-section palette-scroll">
-            <div class="section-header">
-              <span class="section-label">TILES &amp; OBJECTS</span>
-              <span id="selected-tile-name" class="selected-tag">Grass Ground</span>
+          <div class="sidebar-scroll-body">
+            <div class="sidebar-section">
+              <div class="section-header">
+                <span class="section-label">TILES &amp; OBJECTS</span>
+                <span id="selected-tile-name" class="selected-tag">Grass Ground</span>
+              </div>
+              <div id="tile-palette" class="tile-palette" aria-label="Tile Palette"></div>
             </div>
-            <div id="tile-palette" class="tile-palette" aria-label="Tile Palette"></div>
-          </div>
 
-          <div class="sidebar-section">
-            <div class="section-header">
-              <span class="section-label">WORLD THEME</span>
+            <div class="sidebar-section">
+              <div class="section-header">
+                <span class="section-label">WORLD THEME</span>
+              </div>
+              <div id="theme-picker" class="theme-picker" role="radiogroup" aria-label="Background Theme"></div>
             </div>
-            <div id="theme-picker" class="theme-picker" role="radiogroup" aria-label="Background Theme"></div>
-          </div>
 
-          <div class="sidebar-section">
-            <div class="section-header">
-              <span class="section-label">STARTER TEMPLATES</span>
-            </div>
-            <div class="template-row">
-              <select id="template-select" class="console-select" aria-label="Load starter level">
-                <option value="crateria">Crateria Kingdom</option>
-                <option value="cavern">Metroid Cavern</option>
-                <option value="skyrun">Sky Castle Run</option>
-                <option value="blank">Blank Canvas</option>
-              </select>
-              <button id="btn-load-template" class="small-btn" title="Replace level with starter template">Go</button>
+            <div class="sidebar-section">
+              <div class="section-header">
+                <span class="section-label">STARTER TEMPLATES</span>
+              </div>
+              <div class="template-row">
+                <select id="template-select" class="console-select" aria-label="Load starter level">
+                  <option value="crateria">Crateria Kingdom</option>
+                  <option value="cavern">Metroid Cavern</option>
+                  <option value="skyrun">Sky Castle Run</option>
+                  <option value="blank">Blank Canvas</option>
+                </select>
+                <button id="btn-load-template" class="small-btn" title="Replace level with starter template">Go</button>
+              </div>
             </div>
           </div>
         </aside>
@@ -147,19 +149,19 @@
           <!-- Stage Sub-toolbar -->
           <div id="editor-subbar" class="subbar">
             <div class="subbar-group">
-              <button id="btn-zoom-out" class="sub-btn" title="Zoom out">−</button>
+              <button id="btn-zoom-out" class="sub-btn" title="Zoom out" aria-label="Zoom out">−</button>
               <span id="zoom-readout" class="mono-readout">2.5×</span>
-              <button id="btn-zoom-in" class="sub-btn" title="Zoom in">+</button>
+              <button id="btn-zoom-in" class="sub-btn" title="Zoom in" aria-label="Zoom in">+</button>
             </div>
 
             <div class="subbar-group">
-              <button id="btn-toggle-grid" class="sub-btn active" title="Show tile grid">Grid</button>
-              <button id="btn-toggle-ghost" class="sub-btn active" title="Show Mario Maker jump trail from last playtest">Jump Trail</button>
-              <button id="btn-toggle-touch" class="sub-btn" title="Show on-screen touchscreen game controls during play">Touch Pad</button>
+              <button id="btn-toggle-grid" class="sub-btn active" aria-pressed="true" title="Show tile grid">Grid</button>
+              <button id="btn-toggle-ghost" class="sub-btn active" aria-pressed="true" title="Show Mario Maker jump trail from last playtest">Jump Trail</button>
+              <button id="btn-toggle-touch" class="sub-btn" aria-pressed="false" title="Show on-screen touchscreen game controls during play">Touch Pad</button>
             </div>
 
             <div class="subbar-group subbar-right">
-              <span id="cursor-coords" class="mono-readout">0, 0</span>
+              <span id="cursor-coords" class="mono-readout">—</span>
               <button id="btn-clear-level" class="sub-btn danger-subtle" title="Clear tiles to empty floor">Reset Floor</button>
             </div>
           </div>
@@ -167,15 +169,17 @@
           <!-- Playtest Controls Hint Bar (shown only during Play) -->
           <div id="play-subbar" class="subbar play-subbar hidden">
             <div class="subbar-group">
-              <span class="control-pill"><kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> Move</span>
-              <span class="control-pill"><kbd>Space</kbd> / <kbd>Z</kbd> Jump</span>
-              <span class="control-pill"><kbd>X</kbd> / <kbd>J</kbd> Blaster</span>
-              <span class="control-pill"><kbd>Shift</kbd> / <kbd>K</kbd> Dash</span>
+              <span class="control-pill"><kbd>←</kbd><kbd>→</kbd> Move</span>
+              <span class="control-pill"><kbd>↑</kbd><kbd>↓</kbd> Climb/Drop</span>
+              <span class="control-pill"><kbd>Space</kbd>/<kbd>Z</kbd> Jump</span>
+              <span class="control-pill"><kbd>X</kbd>/<kbd>J</kbd> Blast</span>
+              <span class="control-pill"><kbd>Shift</kbd> Dash</span>
               <span class="control-pill"><kbd>R</kbd> Restart</span>
+              <span class="control-pill"><kbd>Esc</kbd> Edit</span>
             </div>
             <div class="subbar-group subbar-right">
               <button id="btn-play-restart" class="sub-btn">↻ Restart</button>
-              <button id="btn-play-touch-toggle" class="sub-btn">Touch Pad</button>
+              <button id="btn-play-touch-toggle" class="sub-btn" aria-pressed="false">Touch Pad</button>
             </div>
           </div>
 
@@ -205,8 +209,10 @@
             <!-- Optional On-Screen Chromebook Touchscreen Gamepad -->
             <div id="touch-controls" class="touch-controls hidden" aria-label="On-screen game controls">
               <div class="touch-dpad">
-                <button class="touch-btn dpad-btn" data-key="left" aria-label="Move Left">◀</button>
-                <button class="touch-btn dpad-btn" data-key="right" aria-label="Move Right">▶</button>
+                <button class="touch-btn dpad-up" data-key="up" aria-label="Climb Up">▲</button>
+                <button class="touch-btn dpad-left" data-key="left" aria-label="Move Left">◀</button>
+                <button class="touch-btn dpad-down" data-key="down" aria-label="Climb Down or Drop">▼</button>
+                <button class="touch-btn dpad-right" data-key="right" aria-label="Move Right">▶</button>
               </div>
               <div class="touch-actions">
                 <button class="touch-btn action-b" data-key="shoot" aria-label="Blaster">FIRE</button>
@@ -219,7 +225,7 @@
       </section>
 
       <!-- ===================== 2. PIXEL ART STUDIO ===================== -->
-      <section id="panel-art" class="studio-panel" aria-label="Pixel Art Editor">
+      <section id="panel-art" class="studio-panel" role="tabpanel" aria-labelledby="tab-art">
         <aside class="sidebar art-sidebar">
           <div class="sidebar-section palette-scroll">
             <div class="section-header">
@@ -232,14 +238,14 @@
         <div class="art-center">
           <div class="subbar">
             <div class="subbar-group">
-              <button id="art-tool-pencil" class="sub-btn active" data-art-tool="pencil">✎ Pencil</button>
-              <button id="art-tool-eraser" class="sub-btn" data-art-tool="eraser">⌫ Eraser</button>
-              <button id="art-tool-bucket" class="sub-btn" data-art-tool="bucket">▣ Fill</button>
-              <button id="art-tool-pick" class="sub-btn" data-art-tool="pick">⌖ Pick</button>
+              <button id="art-tool-pencil" class="sub-btn active" data-art-tool="pencil" aria-pressed="true" title="Pencil (B)">✎ Pencil</button>
+              <button id="art-tool-eraser" class="sub-btn" data-art-tool="eraser" aria-pressed="false" title="Eraser (E)">⌫ Eraser</button>
+              <button id="art-tool-bucket" class="sub-btn" data-art-tool="bucket" aria-pressed="false" title="Flood Fill (G)">▣ Fill</button>
+              <button id="art-tool-pick" class="sub-btn" data-art-tool="pick" aria-pressed="false" title="Color Picker (I)">⌖ Pick</button>
             </div>
             <div class="subbar-group">
-              <button id="art-toggle-mirror" class="sub-btn" title="Draw symmetrically left-to-right">⇄ Mirror X</button>
-              <button id="art-toggle-onion" class="sub-btn active" title="Show Hero Idle faintly behind animation frames">◎ Onion Skin</button>
+              <button id="art-toggle-mirror" class="sub-btn" aria-pressed="false" title="Draw symmetrically left-to-right">⇄ Mirror X</button>
+              <button id="art-toggle-onion" class="sub-btn active" aria-pressed="true" title="Show Hero Idle faintly behind animation frames">◎ Onion Skin</button>
               <button id="art-flip-h" class="sub-btn" title="Flip sprite horizontally">Flip H</button>
             </div>
             <div class="subbar-group subbar-right">
@@ -279,8 +285,8 @@
                 </div>
                 <div class="active-color-row">
                   <div id="active-color-swatch" class="active-color-swatch"></div>
-                  <input id="custom-color-input" type="color" value="#e0433e" aria-label="Custom color" />
-                  <span id="active-color-hex" class="mono-readout">#E0433E</span>
+                  <input id="custom-color-input" type="color" value="#e84138" aria-label="Custom color" />
+                  <span id="active-color-hex" class="mono-readout">#E84138</span>
                 </div>
                 <div id="color-swatches" class="color-swatches"></div>
               </div>
@@ -290,7 +296,7 @@
       </section>
 
       <!-- ===================== 3. HERO & FEEL LAB ===================== -->
-      <section id="panel-feel" class="studio-panel" aria-label="Hero Physics and Abilities Lab">
+      <section id="panel-feel" class="studio-panel" role="tabpanel" aria-labelledby="tab-feel">
         <div class="lab-scroll">
           <div class="lab-header">
             <div>
@@ -316,7 +322,7 @@
                   <input id="slider-runSpeed" type="range" min="90" max="260" step="5" />
                 </label>
                 <label class="slider-row">
-                  <div class="slider-meta"><span>Jump Power</span><span id="val-jumpPower" class="mono-readout">345</span></div>
+                  <div class="slider-meta"><span>Jump Power</span><span id="val-jumpPower" class="mono-readout">354</span></div>
                   <input id="slider-jumpPower" type="range" min="220" max="470" step="5" />
                 </label>
                 <label class="slider-row">
@@ -381,7 +387,7 @@
       </section>
 
       <!-- ===================== 4. 8-BIT SOUND LAB ===================== -->
-      <section id="panel-sound" class="studio-panel" aria-label="8-Bit Sound Effect Lab">
+      <section id="panel-sound" class="studio-panel" role="tabpanel" aria-labelledby="tab-sound">
         <div class="lab-scroll">
           <div class="lab-header">
             <div>

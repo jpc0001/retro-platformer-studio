@@ -2,7 +2,7 @@ import { TILE_SIZE, SPRITE_GROUPS, COLOR_PALETTES } from './constants.js';
 import { createDefaultSprites } from './defaultSprites.js';
 
 export class PixelEditor {
-  constructor({ canvas, previewCanvas, store, spriteRenderer, onSpriteUpdated }) {
+  constructor({ canvas, previewCanvas, store, spriteRenderer, onSpriteUpdated, onToolChange }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.previewCanvas = previewCanvas;
@@ -10,6 +10,7 @@ export class PixelEditor {
     this.store = store;
     this.spriteRenderer = spriteRenderer;
     this.onSpriteUpdated = onSpriteUpdated || (() => {});
+    this.onToolChange = onToolChange || (() => {});
 
     this.currentKey = 'hero_idle';
     this.tool = 'pencil'; // pencil | eraser | bucket | pick
@@ -18,9 +19,10 @@ export class PixelEditor {
     this.mirrorX = false;
     this.onionSkin = true;
 
-    this.isDrawing = false;
+    this.activePointerId = null;
+    this.strokeValue = null;
+    this.lastPixel = null;
     this.historyPushed = false;
-    this.previewTick = 0;
 
     this.spriteMetaMap = new Map();
     for (const grp of SPRITE_GROUPS) {
@@ -43,6 +45,14 @@ export class PixelEditor {
         ? 'Live Animated Hero Cycle'
         : `${meta ? meta.name : key} (Live 4×)`;
     }
+    const onionBtn = document.getElementById('art-toggle-onion');
+    if (onionBtn) {
+      const hasOnion = Boolean(meta && meta.onionBase);
+      onionBtn.disabled = !hasOnion;
+      onionBtn.title = hasOnion
+        ? 'Show Hero Idle faintly behind this animation frame'
+        : 'Onion skin is available when editing Hero Run or Hero Jump';
+    }
     this.render();
   }
 
@@ -51,13 +61,13 @@ export class PixelEditor {
   }
 
   setColor(hex) {
-    this.color = hex;
+    this.color = hex.toLowerCase();
     const swatch = document.getElementById('active-color-swatch');
     const hexEl = document.getElementById('active-color-hex');
     const input = document.getElementById('custom-color-input');
-    if (swatch) swatch.style.background = hex;
-    if (hexEl) hexEl.textContent = hex.toUpperCase();
-    if (input) input.value = hex;
+    if (swatch) swatch.style.background = this.color;
+    if (hexEl) hexEl.textContent = this.color.toUpperCase();
+    if (input) input.value = this.color;
   }
 
   setPalette(name) {
@@ -75,12 +85,11 @@ export class PixelEditor {
       btn.className = 'swatch-btn' + (hex.toLowerCase() === this.color.toLowerCase() ? ' active' : '');
       btn.style.background = hex;
       btn.title = hex;
+      btn.setAttribute('aria-label', `Select color ${hex}`);
       btn.addEventListener('click', () => {
         this.setColor(hex);
         this.setTool('pencil');
-        document.querySelectorAll('[data-art-tool]').forEach((b) => {
-          b.classList.toggle('active', b.dataset.artTool === 'pencil');
-        });
+        this.onToolChange('pencil');
         this.renderPaletteSwatches();
       });
       container.appendChild(btn);
@@ -88,7 +97,7 @@ export class PixelEditor {
   }
 
   getGrid() {
-    return this.store.project.sprites[this.currentKey];
+    return this.store.project.sprites[this.currentKey] || null;
   }
 
   pointerToPixel(clientX, clientY) {
@@ -98,65 +107,99 @@ export class PixelEditor {
     return { x, y };
   }
 
+  cancelStroke() {
+    if (this.activePointerId !== null) {
+      try {
+        this.canvas.releasePointerCapture(this.activePointerId);
+      } catch {
+        // ignore
+      }
+    }
+    if (this.historyPushed) {
+      this.store.notify('sprite-edit');
+    }
+    this.activePointerId = null;
+    this.lastPixel = null;
+    this.historyPushed = false;
+  }
+
   bindCanvasEvents() {
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     this.canvas.addEventListener('pointerdown', (e) => {
-      this.canvas.setPointerCapture(e.pointerId);
+      if (this.activePointerId !== null) return;
+      if (e.button > 2) return;
+      const grid = this.getGrid();
+      if (!grid) return;
+
       const { x, y } = this.pointerToPixel(e.clientX, e.clientY);
       if (x < 0 || x >= TILE_SIZE || y < 0 || y >= TILE_SIZE) return;
 
-      if (e.button === 2) {
-        this.isDrawing = true;
-        this.historyPushed = false;
-        this.applyPixel(x, y, null);
-        return;
-      }
-
-      if (this.tool === 'pick') {
-        const picked = this.getGrid()[y][x];
+      if (e.button === 0 && this.tool === 'pick') {
+        const picked = grid[y]?.[x];
         if (picked) {
           this.setColor(picked);
           this.setTool('pencil');
-          document.querySelectorAll('[data-art-tool]').forEach((b) => {
-            b.classList.toggle('active', b.dataset.artTool === 'pencil');
-          });
+          this.onToolChange('pencil');
           this.renderPaletteSwatches();
         }
         return;
       }
 
-      if (this.tool === 'bucket') {
-        this.store.pushHistory();
-        this.floodFill(x, y, this.color);
-        this.commitSpriteChange();
+      if (e.button === 0 && this.tool === 'bucket') {
+        const changed = this.floodFillWithHistory(x, y, this.color);
+        if (changed) this.commitSpriteChange();
         return;
       }
 
-      this.isDrawing = true;
+      this.activePointerId = e.pointerId;
       this.historyPushed = false;
-      this.applyPixel(x, y, this.tool === 'eraser' ? null : this.color);
+      this.strokeValue = e.button === 2 || this.tool === 'eraser' ? null : this.color;
+      this.lastPixel = { x, y };
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      this.applyPixel(x, y, this.strokeValue);
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!this.isDrawing) return;
+      if (this.activePointerId === null || e.pointerId !== this.activePointerId) return;
       const { x, y } = this.pointerToPixel(e.clientX, e.clientY);
       if (x < 0 || x >= TILE_SIZE || y < 0 || y >= TILE_SIZE) return;
-      const val = e.buttons === 2 || this.tool === 'eraser' ? null : this.color;
-      this.applyPixel(x, y, val);
+      if (this.lastPixel) {
+        this.applyLine(this.lastPixel.x, this.lastPixel.y, x, y, this.strokeValue);
+      } else {
+        this.applyPixel(x, y, this.strokeValue);
+      }
+      this.lastPixel = { x, y };
     });
 
-    const endDraw = () => {
-      if (!this.isDrawing) return;
-      this.isDrawing = false;
-      if (this.historyPushed) {
-        this.store.notify('sprite-edit');
-      }
-      this.historyPushed = false;
+    const endDraw = (e) => {
+      if (this.activePointerId === null || e.pointerId !== this.activePointerId) return;
+      this.cancelStroke();
     };
 
     this.canvas.addEventListener('pointerup', endDraw);
     this.canvas.addEventListener('pointercancel', endDraw);
+  }
+
+  applyLine(x0, y0, x1, y1, color) {
+    const dx = Math.abs(x1 - x0);
+    const dy = Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1;
+    const sy = y0 < y1 ? 1 : -1;
+    let err = dx - dy;
+    let x = x0;
+    let y = y0;
+    while (true) {
+      this.applyPixel(x, y, color);
+      if (x === x1 && y === y1) break;
+      const e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x += sx; }
+      if (e2 < dx) { err += dx; y += sy; }
+    }
   }
 
   applyPixel(x, y, color) {
@@ -181,23 +224,45 @@ export class PixelEditor {
     this.render();
   }
 
-  floodFill(startX, startY, fillColor) {
+  floodFillWithHistory(startX, startY, fillColor) {
     const grid = this.getGrid();
+    if (!grid) return false;
+    const normFill = fillColor.toLowerCase();
+    const seeds = [[startX, startY]];
+    if (this.mirrorX) seeds.push([TILE_SIZE - 1 - startX, startY]);
+
+    // Check if any seed actually changes pixels before pushing history
+    const willChange = seeds.some(([sx, sy]) => (grid[sy]?.[sx] || null) !== normFill);
+    if (!willChange) return false;
+
+    this.store.pushHistory();
+    for (const [sx, sy] of seeds) {
+      this.floodFillRegion(grid, sx, sy, normFill);
+    }
+    return true;
+  }
+
+  floodFillRegion(grid, startX, startY, fillColor) {
     const target = grid[startY][startX];
     if (target === fillColor) return;
+    const visited = new Uint8Array(TILE_SIZE * TILE_SIZE);
     const stack = [[startX, startY]];
     while (stack.length) {
       const [x, y] = stack.pop();
       if (x < 0 || x >= TILE_SIZE || y < 0 || y >= TILE_SIZE) continue;
+      const idx = y * TILE_SIZE + x;
+      if (visited[idx]) continue;
       if (grid[y][x] !== target) continue;
+      visited[idx] = 1;
       grid[y][x] = fillColor;
       stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
     }
   }
 
   flipHorizontal() {
-    this.store.pushHistory();
     const grid = this.getGrid();
+    if (!grid) return;
+    this.store.pushHistory();
     for (let y = 0; y < TILE_SIZE; y++) {
       grid[y].reverse();
     }
@@ -205,8 +270,11 @@ export class PixelEditor {
   }
 
   clearCurrent() {
-    this.store.pushHistory();
     const grid = this.getGrid();
+    if (!grid) return;
+    const hasPixels = grid.some((row) => row.some((px) => px !== null));
+    if (!hasPixels) return;
+    this.store.pushHistory();
     for (let y = 0; y < TILE_SIZE; y++) {
       for (let x = 0; x < TILE_SIZE; x++) {
         grid[y][x] = null;
@@ -217,9 +285,12 @@ export class PixelEditor {
 
   resetCurrent() {
     const defaults = createDefaultSprites();
-    if (!defaults[this.currentKey]) return;
+    const defGrid = defaults[this.currentKey];
+    const current = this.getGrid();
+    if (!defGrid || !current) return;
+    if (JSON.stringify(current) === JSON.stringify(defGrid)) return;
     this.store.pushHistory();
-    this.store.project.sprites[this.currentKey] = defaults[this.currentKey];
+    this.store.project.sprites[this.currentKey] = defGrid;
     this.commitSpriteChange();
   }
 
@@ -316,7 +387,6 @@ export class PixelEditor {
         const yOff = idx === 3 ? 8 : 16;
         pctx.drawImage(spr, 16, yOff, 64, 64);
       }
-      // Little ground strip
       const grass = this.spriteRenderer.getCanvas('grass');
       if (grass) {
         pctx.drawImage(grass, 0, 80, 32, 32);
@@ -324,7 +394,6 @@ export class PixelEditor {
         pctx.drawImage(grass, 64, 80, 32, 32);
       }
     } else if (['grass', 'dirt', 'brick', 'stone', 'cracked', 'ice'].includes(this.currentKey)) {
-      // Show 2x2 tiled block preview
       const spr = this.spriteRenderer.getCanvas(this.currentKey);
       if (spr) {
         pctx.drawImage(spr, 16, 16, 32, 32);

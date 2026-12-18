@@ -4,7 +4,6 @@ import {
   SPRITE_GROUPS,
   WORLD_THEMES,
   PHYSICS_PRESETS,
-  TILES,
 } from './constants.js';
 import { SpriteRenderer } from './defaultSprites.js';
 import { buildBlankLevel } from './defaultLevels.js';
@@ -24,6 +23,20 @@ let isPlaying = false;
 let touchPadEnabled = 'ontouchstart' in window && navigator.maxTouchPoints > 0;
 let pickupToastTimer = null;
 let statusToastTimer = null;
+
+// Track held physical key codes per logical action so releasing one alias doesn't cancel another
+const heldActionKeys = {
+  left: new Set(),
+  right: new Set(),
+  up: new Set(),
+  down: new Set(),
+  jump: new Set(),
+  shoot: new Set(),
+  dash: new Set(),
+};
+
+// Track active touch pointer IDs per touch button
+const activeTouchPointers = new Map(); // pointerId -> { btn, action }
 
 // DOM refs
 const mainCanvas = document.getElementById('main-canvas');
@@ -57,6 +70,11 @@ function showPickupToast(title, desc) {
   pickupToastTimer = setTimeout(() => pickupToast.classList.add('hidden'), 3200);
 }
 
+function updateZoomReadout(z) {
+  const el = document.getElementById('zoom-readout');
+  if (el) el.textContent = `${z.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')}×`;
+}
+
 // Engine
 const engine = new PlatformerEngine({
   spriteRenderer,
@@ -83,10 +101,13 @@ const levelEditor = new LevelEditor({
   },
   onHoverCoord(c, r) {
     const el = document.getElementById('cursor-coords');
-    if (el) el.textContent = `${c}, ${r}`;
+    if (el) el.textContent = c === null || r === null ? '—' : `${c}, ${r}`;
   },
   onToolChange(tool) {
     updateToolUI(tool);
+  },
+  onZoomChange(z) {
+    updateZoomReadout(z);
   },
 });
 
@@ -96,25 +117,77 @@ const pixelEditor = new PixelEditor({
   previewCanvas: document.getElementById('art-preview-canvas'),
   store,
   spriteRenderer,
-  onSpriteUpdated() {
-    refreshTilePaletteThumbnails();
-    refreshSpriteListThumbnails();
+  onSpriteUpdated(changedKey) {
+    refreshTilePaletteThumbnails(changedKey);
+    refreshSpriteListThumbnails(changedKey);
+  },
+  onToolChange(tool) {
+    updateArtToolUI(tool);
   },
 });
 
-// ===================== Canvas Sizing =====================
+// ===================== Canvas Sizing via ResizeObserver =====================
 function resizeMainCanvas() {
   const rect = stageContainer.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  mainCanvas.width = Math.max(320, Math.floor(rect.width * dpr));
-  mainCanvas.height = Math.max(200, Math.floor(rect.height * dpr));
-  mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const targetW = Math.max(320, Math.round(rect.width * dpr));
+  const targetH = Math.max(200, Math.round(rect.height * dpr));
+  if (mainCanvas.width !== targetW || mainCanvas.height !== targetH) {
+    mainCanvas.width = targetW;
+    mainCanvas.height = targetH;
+  }
+  mainCtx.setTransform(targetW / rect.width, 0, 0, targetH / rect.height, 0, 0);
 }
 
+if (typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver(() => resizeMainCanvas());
+  ro.observe(stageContainer);
+}
 window.addEventListener('resize', resizeMainCanvas);
 resizeMainCanvas();
 
+// ===================== Input & Focus Safety Helpers =====================
+function releaseAllInputs() {
+  for (const set of Object.values(heldActionKeys)) set.clear();
+  engine.clearInputs();
+  levelEditor.setSpacePanning(false);
+  levelEditor.cancelStroke();
+  pixelEditor.cancelStroke();
+  for (const { btn } of activeTouchPointers.values()) {
+    btn.classList.remove('pressed');
+  }
+  activeTouchPointers.clear();
+  document.querySelectorAll('.touch-btn.pressed').forEach((b) => b.classList.remove('pressed'));
+}
+
+window.addEventListener('blur', releaseAllInputs);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releaseAllInputs();
+});
+
+function isTextInputFocused() {
+  const el = document.activeElement;
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName === 'INPUT') {
+    const t = (el.type || 'text').toLowerCase();
+    return ['text', 'search', 'email', 'url', 'password', 'number'].includes(t);
+  }
+  return false;
+}
+
 // ===================== Tab & Play/Edit Switching =====================
+function syncTopbarPlayDisabledState() {
+  const undoBtn = document.getElementById('btn-undo');
+  const redoBtn = document.getElementById('btn-redo');
+  const loadBtn = document.getElementById('btn-load-json');
+  if (undoBtn) undoBtn.disabled = isPlaying || !store.canUndo();
+  if (redoBtn) redoBtn.disabled = isPlaying || !store.canRedo();
+  if (loadBtn) loadBtn.disabled = isPlaying;
+}
+
 function switchTab(tab) {
   if (isPlaying && tab !== 'level') {
     stopPlay();
@@ -143,6 +216,10 @@ function startPlay() {
   if (activeTab !== 'level') {
     switchTab('level');
   }
+  releaseAllInputs();
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
   audio.ensureContext();
   isPlaying = true;
   playOverlay.classList.add('hidden');
@@ -157,16 +234,16 @@ function startPlay() {
   playBtnIcon.textContent = '✎';
   playBtnLabel.textContent = 'EDIT';
 
+  syncTopbarPlayDisabledState();
   syncTouchPadVisibility();
   engine.start(store.project);
-  setTimeout(resizeMainCanvas, 200);
   resizeMainCanvas();
 }
 
 function stopPlay() {
   isPlaying = false;
   engine.stop();
-  engine.clearInputs();
+  releaseAllInputs();
   playOverlay.classList.add('hidden');
   pickupToast.classList.add('hidden');
   levelSidebar.classList.remove('collapsed');
@@ -179,15 +256,23 @@ function stopPlay() {
   playBtnIcon.textContent = '▶';
   playBtnLabel.textContent = 'PLAY';
 
+  syncTopbarPlayDisabledState();
   touchControls.classList.add('hidden');
-  setTimeout(resizeMainCanvas, 200);
   resizeMainCanvas();
 }
 
 function syncTouchPadVisibility() {
   touchControls.classList.toggle('hidden', !(isPlaying && touchPadEnabled));
-  document.getElementById('btn-toggle-touch')?.classList.toggle('active', touchPadEnabled);
-  document.getElementById('btn-play-touch-toggle')?.classList.toggle('active', touchPadEnabled);
+  const edBtn = document.getElementById('btn-toggle-touch');
+  const plBtn = document.getElementById('btn-play-touch-toggle');
+  if (edBtn) {
+    edBtn.classList.toggle('active', touchPadEnabled);
+    edBtn.setAttribute('aria-pressed', String(touchPadEnabled));
+  }
+  if (plBtn) {
+    plBtn.classList.toggle('active', touchPadEnabled);
+    plBtn.setAttribute('aria-pressed', String(touchPadEnabled));
+  }
 }
 
 // ===================== Build Tile Palette & Theme UI =====================
@@ -195,7 +280,7 @@ const paletteCanvases = new Map(); // tileId -> { canvas, spriteKey }
 
 function buildTilePalette() {
   const container = document.getElementById('tile-palette');
-  container.innerHTML = '';
+  container.textContent = '';
   paletteCanvases.clear();
 
   for (const cat of TILE_CATALOG) {
@@ -216,6 +301,7 @@ function buildTilePalette() {
       btn.dataset.tileId = String(item.id);
       btn.title = item.name;
       btn.setAttribute('aria-label', item.name);
+      btn.setAttribute('aria-pressed', String(item.id === levelEditor.selectedTile));
 
       const c = document.createElement('canvas');
       c.width = 16;
@@ -241,8 +327,9 @@ function buildTilePalette() {
   updateSelectedTileUI(levelEditor.selectedTile);
 }
 
-function refreshTilePaletteThumbnails() {
+function refreshTilePaletteThumbnails(onlySpriteKey = null) {
   for (const { canvas, spriteKey } of paletteCanvases.values()) {
+    if (onlySpriteKey && spriteKey !== onlySpriteKey) continue;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, 16, 16);
     const spr = spriteRenderer.getCanvas(spriteKey);
@@ -252,7 +339,9 @@ function refreshTilePaletteThumbnails() {
 
 function updateSelectedTileUI(tileId) {
   document.querySelectorAll('.tile-swatch').forEach((btn) => {
-    btn.classList.toggle('active', Number(btn.dataset.tileId) === tileId);
+    const active = Number(btn.dataset.tileId) === tileId;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
   });
   const info = TILE_BY_ID[tileId];
   const tag = document.getElementById('selected-tile-name');
@@ -261,19 +350,43 @@ function updateSelectedTileUI(tileId) {
 
 function updateToolUI(tool) {
   document.querySelectorAll('[data-tool]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.tool === tool);
+    const active = btn.dataset.tool === tool;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function updateArtToolUI(tool) {
+  document.querySelectorAll('[data-art-tool]').forEach((btn) => {
+    const active = btn.dataset.artTool === tool;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
   });
 }
 
 function buildThemePicker() {
   const container = document.getElementById('theme-picker');
-  container.innerHTML = '';
+  container.textContent = '';
   for (const theme of Object.values(WORLD_THEMES)) {
     const btn = document.createElement('button');
-    btn.className = 'theme-btn' + (store.project.theme === theme.id ? ' active' : '');
+    const isActive = store.project.theme === theme.id;
+    btn.className = 'theme-btn' + (isActive ? ' active' : '');
     btn.dataset.themeId = theme.id;
-    btn.innerHTML = `<span class="theme-dot" style="background:${theme.swatch}"></span><span>${theme.name}</span>`;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', String(isActive));
+
+    const dot = document.createElement('span');
+    dot.className = 'theme-dot';
+    dot.style.background = theme.swatch;
+
+    const label = document.createElement('span');
+    label.textContent = theme.name;
+
+    btn.appendChild(dot);
+    btn.appendChild(label);
+
     btn.addEventListener('click', () => {
+      if (store.project.theme === theme.id) return;
       store.pushHistory();
       store.project.theme = theme.id;
       store.notify('theme');
@@ -285,7 +398,9 @@ function buildThemePicker() {
 
 function syncThemeUI() {
   document.querySelectorAll('.theme-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.themeId === store.project.theme);
+    const active = btn.dataset.themeId === store.project.theme;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', String(active));
   });
 }
 
@@ -294,7 +409,7 @@ const spriteListCanvases = new Map();
 
 function buildSpriteList() {
   const container = document.getElementById('sprite-list');
-  container.innerHTML = '';
+  container.textContent = '';
   spriteListCanvases.clear();
 
   for (const group of SPRITE_GROUPS) {
@@ -342,8 +457,9 @@ function buildSpriteList() {
   pixelEditor.selectSprite('hero_idle');
 }
 
-function refreshSpriteListThumbnails() {
+function refreshSpriteListThumbnails(onlyKey = null) {
   for (const [key, canvas] of spriteListCanvases.entries()) {
+    if (onlyKey && key !== onlyKey) continue;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, 16, 16);
     const spr = spriteRenderer.getCanvas(key);
@@ -352,20 +468,40 @@ function refreshSpriteListThumbnails() {
 }
 
 // ===================== Hero & Feel Lab =====================
+function detectMatchingPresetId(phys) {
+  for (const preset of PHYSICS_PRESETS) {
+    const matches = Object.entries(preset.physics).every(([k, v]) => phys[k] === v);
+    if (matches) return preset.id;
+  }
+  return null;
+}
+
 function buildFeelLab() {
   const presetBox = document.getElementById('physics-presets');
-  presetBox.innerHTML = '';
+  presetBox.textContent = '';
 
   for (const preset of PHYSICS_PRESETS) {
     const btn = document.createElement('button');
     btn.className = 'preset-btn';
     btn.dataset.presetId = preset.id;
-    btn.innerHTML = `<span class="preset-name">${preset.name}</span><span class="preset-desc">${preset.desc}</span>`;
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'preset-name';
+    nameEl.textContent = preset.name;
+
+    const descEl = document.createElement('span');
+    descEl.className = 'preset-desc';
+    descEl.textContent = preset.desc;
+
+    btn.appendChild(nameEl);
+    btn.appendChild(descEl);
+
     btn.addEventListener('click', () => {
+      if (detectMatchingPresetId(store.project.physics) === preset.id) return;
       store.pushHistory();
       store.project.physics = { ...preset.physics };
       store.notify('physics');
-      syncFeelLabUI(preset.id);
+      syncFeelLabUI();
       showStatusToast(`Loaded "${preset.name}" feel!`);
     });
     presetBox.appendChild(btn);
@@ -374,10 +510,24 @@ function buildFeelLab() {
   const sliders = ['runSpeed', 'jumpPower', 'gravity', 'airControl', 'maxHp'];
   for (const key of sliders) {
     const input = document.getElementById(`slider-${key}`);
+    let pushedForDrag = false;
     input.addEventListener('input', () => {
-      store.project.physics[key] = Number(input.value);
+      const nextVal = Number(input.value);
+      if (store.project.physics[key] === nextVal) return;
+      if (!pushedForDrag) {
+        store.pushHistory();
+        pushedForDrag = true;
+      }
+      store.project.physics[key] = nextVal;
       syncFeelLabUI();
       store.saveAutosave();
+      syncTopbarPlayDisabledState();
+    });
+    input.addEventListener('change', () => {
+      if (pushedForDrag) {
+        pushedForDrag = false;
+        store.notify('physics');
+      }
     });
   }
 
@@ -388,18 +538,19 @@ function buildFeelLab() {
       store.pushHistory();
       store.project.physics[key] = input.checked;
       store.notify('physics');
+      syncFeelLabUI();
     });
   }
 
-  syncFeelLabUI('mario_metroid');
+  syncFeelLabUI();
 }
 
-function syncFeelLabUI(activePresetId = null) {
+function syncFeelLabUI() {
   const phys = store.project.physics;
   const setSlider = (k, suffix = '') => {
     const el = document.getElementById(`slider-${k}`);
     const val = document.getElementById(`val-${k}`);
-    if (el) el.value = phys[k];
+    if (el) el.value = String(phys[k]);
     if (val) val.textContent = `${phys[k]}${suffix}`;
   };
   setSlider('runSpeed');
@@ -413,31 +564,35 @@ function syncFeelLabUI(activePresetId = null) {
     if (el) el.checked = !!phys[k];
   }
 
-  if (activePresetId !== null) {
-    document.querySelectorAll('.preset-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.presetId === activePresetId);
-    });
-  }
+  const matchedId = detectMatchingPresetId(phys);
+  document.querySelectorAll('.preset-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.presetId === matchedId);
+  });
 }
 
 // ===================== 8-Bit Sound Lab =====================
 function renderSoundCards() {
   const container = document.getElementById('sound-cards');
-  container.innerHTML = '';
-  const sounds = store.project.sounds;
+  container.textContent = '';
 
-  for (const [key, cfg] of Object.entries(sounds)) {
+  for (const [key, cfg] of Object.entries(store.project.sounds)) {
     const card = document.createElement('div');
     card.className = 'sound-card';
 
     const head = document.createElement('div');
     head.className = 'sound-card-head';
-    head.innerHTML = `<span class="sound-card-title">${cfg.label}</span>`;
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'sound-card-title';
+    titleSpan.textContent = cfg.label;
+    head.appendChild(titleSpan);
 
     const testBtn = document.createElement('button');
     testBtn.className = 'small-btn';
     testBtn.textContent = '▶ Test';
-    testBtn.addEventListener('click', () => audio.play(key, store.project.sounds));
+    testBtn.addEventListener('click', () => {
+      audio.play(key, store.project.sounds, { allowResumePlay: true });
+    });
     head.appendChild(testBtn);
     card.appendChild(head);
 
@@ -449,39 +604,68 @@ function renderSoundCards() {
       wb.className = 'wave-btn' + (cfg.wave === w ? ' active' : '');
       wb.textContent = w === 'sawtooth' ? 'Saw' : w[0].toUpperCase() + w.slice(1);
       wb.addEventListener('click', () => {
-        cfg.wave = w;
-        store.saveAutosave();
+        const cur = store.project.sounds[key];
+        if (!cur) return;
+        if (cur.wave !== w) {
+          store.pushHistory();
+          cur.wave = w;
+          store.notify('sounds');
+        }
         waveRow.querySelectorAll('.wave-btn').forEach((x) => x.classList.remove('active'));
         wb.classList.add('active');
-        audio.play(key, store.project.sounds);
+        audio.play(key, store.project.sounds, { allowResumePlay: true });
       });
       waveRow.appendChild(wb);
     }
     card.appendChild(waveRow);
 
-    // Pitch & Duration sliders
+    // Pitch & Duration sliders (safe DOM construction + single-drag undo snapshot)
     const addSlider = (label, prop, min, max, step, fmt) => {
       const row = document.createElement('label');
       row.className = 'slider-row';
+
+      const meta = document.createElement('div');
+      meta.className = 'slider-meta';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = label;
       const valSpan = document.createElement('span');
       valSpan.className = 'mono-readout';
       valSpan.textContent = fmt(cfg[prop]);
-      const meta = document.createElement('div');
-      meta.className = 'slider-meta';
-      meta.innerHTML = `<span>${label}</span>`;
+
+      meta.appendChild(nameSpan);
       meta.appendChild(valSpan);
+
       const inp = document.createElement('input');
       inp.type = 'range';
       inp.min = String(min);
       inp.max = String(max);
       inp.step = String(step);
       inp.value = String(cfg[prop]);
+
+      let pushedForDrag = false;
       inp.addEventListener('input', () => {
-        cfg[prop] = Number(inp.value);
-        valSpan.textContent = fmt(cfg[prop]);
+        const cur = store.project.sounds[key];
+        if (!cur) return;
+        const nextVal = Number(inp.value);
+        if (cur[prop] === nextVal) return;
+        if (!pushedForDrag) {
+          store.pushHistory();
+          pushedForDrag = true;
+        }
+        cur[prop] = nextVal;
+        valSpan.textContent = fmt(cur[prop]);
         store.saveAutosave();
+        syncTopbarPlayDisabledState();
       });
-      inp.addEventListener('change', () => audio.play(key, store.project.sounds));
+      inp.addEventListener('change', () => {
+        if (pushedForDrag) {
+          pushedForDrag = false;
+          store.notify('sounds');
+        }
+        audio.play(key, store.project.sounds, { allowResumePlay: true });
+      });
+
       row.appendChild(meta);
       row.appendChild(inp);
       card.appendChild(row);
@@ -502,11 +686,28 @@ function bindControls() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  // Title input
+  // Title input (push undo history once per edit session)
   titleInput.value = store.project.title;
+  let titlePushed = false;
+  titleInput.addEventListener('focus', () => {
+    titlePushed = false;
+  });
   titleInput.addEventListener('input', () => {
-    store.project.title = titleInput.value || 'Untitled Game';
+    const next = (titleInput.value || 'Untitled Game').slice(0, 32);
+    if (store.project.title === next) return;
+    if (!titlePushed) {
+      store.pushHistory();
+      titlePushed = true;
+    }
+    store.project.title = next;
     store.saveAutosave();
+    syncTopbarPlayDisabledState();
+  });
+  titleInput.addEventListener('change', () => {
+    if (titlePushed) {
+      titlePushed = false;
+      store.notify('title');
+    }
   });
 
   // Play / Edit toggle
@@ -520,19 +721,17 @@ function bindControls() {
   // History
   const undoBtn = document.getElementById('btn-undo');
   const redoBtn = document.getElementById('btn-redo');
-  const syncHistoryBtns = () => {
-    undoBtn.disabled = !store.canUndo();
-    redoBtn.disabled = !store.canRedo();
-  };
   undoBtn.addEventListener('click', () => {
+    if (isPlaying) return;
     if (store.undo()) showStatusToast('Undid last change');
   });
   redoBtn.addEventListener('click', () => {
+    if (isPlaying) return;
     if (store.redo()) showStatusToast('Redid change');
   });
 
   store.onChange((_, reason) => {
-    syncHistoryBtns();
+    syncTopbarPlayDisabledState();
     if (reason === 'history' || reason === 'import' || reason === 'template') {
       titleInput.value = store.project.title;
       spriteRenderer.rebuildAll(store.project.sprites);
@@ -543,8 +742,13 @@ function bindControls() {
       pixelEditor.render();
       if (activeTab === 'sound') renderSoundCards();
     }
+    if (reason === 'import' || reason === 'template') {
+      engine.clearGhostTrail();
+      levelEditor.camX = 0;
+      levelEditor.camY = 0;
+    }
   });
-  syncHistoryBtns();
+  syncTopbarPlayDisabledState();
 
   // Save / Load JSON
   document.getElementById('btn-save-json').addEventListener('click', () => {
@@ -552,7 +756,10 @@ function bindControls() {
     showStatusToast('Saved project (.json) to Downloads!');
   });
   const fileInput = document.getElementById('file-load-input');
-  document.getElementById('btn-load-json').addEventListener('click', () => fileInput.click());
+  document.getElementById('btn-load-json').addEventListener('click', () => {
+    if (isPlaying) return;
+    fileInput.click();
+  });
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
@@ -574,23 +781,23 @@ function bindControls() {
   });
 
   // Zoom & Subbar toggles
-  const updateZoomLabel = (z) => {
-    document.getElementById('zoom-readout').textContent = `${z.toFixed(2).replace(/\.00$/, '')}×`;
-  };
   document.getElementById('btn-zoom-in').addEventListener('click', () => {
-    updateZoomLabel(levelEditor.setZoom(levelEditor.zoom + 0.5));
+    levelEditor.setZoom(levelEditor.zoom + 0.5);
   });
   document.getElementById('btn-zoom-out').addEventListener('click', () => {
-    updateZoomLabel(levelEditor.setZoom(levelEditor.zoom - 0.5));
+    levelEditor.setZoom(levelEditor.zoom - 0.5);
   });
+  updateZoomReadout(levelEditor.zoom);
 
   document.getElementById('btn-toggle-grid').addEventListener('click', (e) => {
     levelEditor.showGrid = !levelEditor.showGrid;
     e.currentTarget.classList.toggle('active', levelEditor.showGrid);
+    e.currentTarget.setAttribute('aria-pressed', String(levelEditor.showGrid));
   });
   document.getElementById('btn-toggle-ghost').addEventListener('click', (e) => {
     levelEditor.showGhost = !levelEditor.showGhost;
     e.currentTarget.classList.toggle('active', levelEditor.showGhost);
+    e.currentTarget.setAttribute('aria-pressed', String(levelEditor.showGhost));
   });
 
   const toggleTouch = () => {
@@ -606,8 +813,6 @@ function bindControls() {
   document.getElementById('btn-load-template').addEventListener('click', () => {
     const tplId = document.getElementById('template-select').value;
     store.loadTemplate(tplId);
-    levelEditor.camX = 0;
-    levelEditor.camY = 0;
     showStatusToast(`Loaded "${store.project.title}"!`);
   });
   document.getElementById('btn-clear-level').addEventListener('click', () => {
@@ -617,7 +822,6 @@ function bindControls() {
     store.project.cols = blank.cols;
     store.project.rows = blank.rows;
     store.notify('template');
-    levelEditor.camX = 0;
     showStatusToast('Reset level to clean floor (Ctrl+Z to undo)');
   });
 
@@ -625,19 +829,20 @@ function bindControls() {
   document.querySelectorAll('[data-art-tool]').forEach((btn) => {
     btn.addEventListener('click', () => {
       pixelEditor.setTool(btn.dataset.artTool);
-      document.querySelectorAll('[data-art-tool]').forEach((b) => {
-        b.classList.toggle('active', b === btn);
-      });
+      updateArtToolUI(btn.dataset.artTool);
     });
   });
   document.getElementById('art-toggle-mirror').addEventListener('click', (e) => {
     pixelEditor.mirrorX = !pixelEditor.mirrorX;
     e.currentTarget.classList.toggle('active', pixelEditor.mirrorX);
+    e.currentTarget.setAttribute('aria-pressed', String(pixelEditor.mirrorX));
     pixelEditor.render();
   });
   document.getElementById('art-toggle-onion').addEventListener('click', (e) => {
+    if (e.currentTarget.disabled) return;
     pixelEditor.onionSkin = !pixelEditor.onionSkin;
     e.currentTarget.classList.toggle('active', pixelEditor.onionSkin);
+    e.currentTarget.setAttribute('aria-pressed', String(pixelEditor.onionSkin));
     pixelEditor.render();
   });
   document.getElementById('art-flip-h').addEventListener('click', () => pixelEditor.flipHorizontal());
@@ -670,23 +875,37 @@ function bindControls() {
     showStatusToast('Reset all 8-bit sounds to defaults');
   });
 
-  // On-Screen Touch Gamepad buttons
+  // On-Screen Touch Gamepad buttons (pointer-captured & contextmenu-safe)
+  touchControls.addEventListener('contextmenu', (e) => e.preventDefault());
   document.querySelectorAll('.touch-btn').forEach((btn) => {
-    const key = btn.dataset.key;
+    const action = btn.dataset.key;
     const press = (e) => {
       e.preventDefault();
+      audio.ensureContext();
+      try {
+        btn.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      activeTouchPointers.set(e.pointerId, { btn, action });
       btn.classList.add('pressed');
-      engine.setKey(key, true);
+      engine.setKey(action, true);
     };
     const release = (e) => {
+      const entry = activeTouchPointers.get(e.pointerId);
+      if (!entry) return;
       e.preventDefault();
-      btn.classList.remove('pressed');
-      engine.setKey(key, false);
+      activeTouchPointers.delete(e.pointerId);
+      entry.btn.classList.remove('pressed');
+      // Only release action if no other finger is holding the same action
+      const stillHeld = [...activeTouchPointers.values()].some((v) => v.action === entry.action);
+      if (!stillHeld) {
+        engine.setKey(entry.action, false);
+      }
     };
     btn.addEventListener('pointerdown', press);
     btn.addEventListener('pointerup', release);
     btn.addEventListener('pointercancel', release);
-    btn.addEventListener('pointerleave', release);
   });
 }
 
@@ -721,47 +940,54 @@ function mapKeyToAction(code) {
 }
 
 window.addEventListener('keydown', (e) => {
-  const inInput = document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'SELECT';
-  if (inInput) return;
+  if (isTextInputFocused()) return;
 
-  // Tab flips cleanly between Edit and Play
-  if (e.code === 'Tab') {
+  // Ctrl+Enter or P toggles Play/Edit cleanly without hijacking keyboard Tab accessibility
+  if ((e.ctrlKey || e.metaKey) && e.code === 'Enter') {
+    if (e.repeat) return;
     e.preventDefault();
     isPlaying ? stopPlay() : startPlay();
     return;
   }
 
-  // Undo / Redo
+  // Undo / Redo (works everywhere except text inputs & active Playtest)
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !isPlaying) {
     e.preventDefault();
-    e.shiftKey ? store.redo() : store.undo();
+    const did = e.shiftKey ? store.redo() : store.undo();
+    if (did) showStatusToast(e.shiftKey ? 'Redid change' : 'Undid last change');
     return;
   }
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY' && !isPlaying) {
     e.preventDefault();
-    store.redo();
+    if (store.redo()) showStatusToast('Redid change');
+    return;
+  }
+
+  // Ignore browser modifier combos (Ctrl+R, Ctrl+Shift+I, etc.) for single-key shortcuts
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  if (e.code === 'KeyP') {
+    if (e.repeat) return;
+    e.preventDefault();
+    isPlaying ? stopPlay() : startPlay();
     return;
   }
 
   if (isPlaying) {
     if (e.code === 'Escape') {
+      if (e.repeat) return;
       stopPlay();
       return;
     }
     if (e.code === 'KeyR') {
+      if (e.repeat) return;
       startPlay();
-      return;
-    }
-    // W / Up jumps too if not on a ladder (classic Chromebook familiarity)
-    if (e.code === 'KeyW' || e.code === 'ArrowUp') {
-      engine.setKey('up', true);
-      engine.setKey('jump', true);
-      e.preventDefault();
       return;
     }
     const action = mapKeyToAction(e.code);
     if (action) {
       e.preventDefault();
+      heldActionKeys[action].add(e.code);
       engine.setKey(action, true);
     }
     return;
@@ -785,20 +1011,33 @@ window.addEventListener('keydown', (e) => {
       levelEditor.setTool('pick');
       updateToolUI('pick');
     }
+  } else if (activeTab === 'art') {
+    if (e.code === 'KeyB') {
+      pixelEditor.setTool('pencil');
+      updateArtToolUI('pencil');
+    } else if (e.code === 'KeyE') {
+      pixelEditor.setTool('eraser');
+      updateArtToolUI('eraser');
+    } else if (e.code === 'KeyG') {
+      pixelEditor.setTool('bucket');
+      updateArtToolUI('bucket');
+    } else if (e.code === 'KeyI') {
+      pixelEditor.setTool('pick');
+      updateArtToolUI('pick');
+    }
   }
 });
 
 window.addEventListener('keyup', (e) => {
-  if (isPlaying) {
-    if (e.code === 'KeyW' || e.code === 'ArrowUp') {
-      engine.setKey('up', false);
-      engine.setKey('jump', false);
-      return;
-    }
-    const action = mapKeyToAction(e.code);
-    if (action) engine.setKey(action, false);
-  } else if (e.code === 'Space') {
+  if (e.code === 'Space') {
     levelEditor.setSpacePanning(false);
+  }
+  const action = mapKeyToAction(e.code);
+  if (action && heldActionKeys[action].has(e.code)) {
+    heldActionKeys[action].delete(e.code);
+    if (heldActionKeys[action].size === 0) {
+      engine.setKey(action, false);
+    }
   }
 });
 
@@ -822,7 +1061,7 @@ function tick(now) {
         engine.update(FIXED_DT);
         accumulator -= FIXED_DT;
       }
-      engine.render(mainCtx, viewW, viewH);
+      engine.render(mainCtx, viewW, viewH, frameDt);
     } else {
       accumulator = 0;
       levelEditor.render(mainCtx, viewW, viewH, engine.getGhostTrail(), elapsedSec);

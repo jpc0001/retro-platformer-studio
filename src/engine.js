@@ -113,10 +113,11 @@ export class PlatformerEngine {
       left: false,
       right: false,
       up: false,
+      upPressed: false,
       down: false,
+      downPressed: false,
       jump: false,
       jumpPressed: false,
-      jumpReleased: false,
       shoot: false,
       shootPressed: false,
       dash: false,
@@ -145,9 +146,11 @@ export class PlatformerEngine {
     this.running = true;
     this.activeCheckpoint = null;
     this.shakeTimer = 0;
+    this.shakeMag = 0;
+    this.clearInputs();
 
     // Scan level for spawn, enemies, and coins
-    this.spawnPos = { x: 2 * TILE_SIZE, y: (this.rows - 4) * TILE_SIZE };
+    this.spawnPos = { x: 2 * TILE_SIZE, y: Math.max(0, (this.rows - 4) * TILE_SIZE) };
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
         const t = this.grid[r][c];
@@ -176,18 +179,25 @@ export class PlatformerEngine {
       h: 14,
       vx: 0,
       vy: 0,
+      prevVy: 0,
       facing: 1,
       onGround: false,
       onIce: false,
       onLadder: false,
+      ladderCooldown: 0,
+      dropThroughTimer: 0,
       wallDir: 0,
+      wallCoyoteDir: 0,
+      wallCoyoteTimer: 0,
       coyoteTimer: 0,
       jumpBufferTimer: 0,
-      jumpsLeft: p.doubleJump ? 2 : 1,
+      jumpCuttable: false,
+      airJumpsLeft: p.doubleJump ? 1 : 0,
       dashTimer: 0,
       dashCooldown: 0,
       shootCooldown: 0,
       invulnTimer: 0,
+      stompGraceTimer: 0,
       hp: p.maxHp,
       maxHp: p.maxHp,
       runAnim: 0,
@@ -214,16 +224,23 @@ export class PlatformerEngine {
     return this.ghostTrail;
   }
 
+  clearGhostTrail() {
+    this.ghostTrail = [];
+  }
+
   createEnemy(type, x, y) {
     return {
       type,
       x: x + 1,
       y: y + 2,
+      startX: x + 1,
       startY: y + 2,
       w: 14,
       h: 14,
       vx: type === TILES.ENEMY_FLYER ? 38 : -44,
       vy: 0,
+      onGround: false,
+      activated: false,
       hp: type === TILES.ENEMY_FLYER ? 2 : 1,
       hopTimer: 0.7 + Math.random() * 0.6,
       phase: Math.random() * Math.PI * 2,
@@ -235,8 +252,13 @@ export class PlatformerEngine {
   setKey(action, isDown) {
     if (action === 'jump') {
       if (isDown && !this.input.jump) this.input.jumpPressed = true;
-      if (!isDown && this.input.jump) this.input.jumpReleased = true;
       this.input.jump = isDown;
+    } else if (action === 'up') {
+      if (isDown && !this.input.up) this.input.upPressed = true;
+      this.input.up = isDown;
+    } else if (action === 'down') {
+      if (isDown && !this.input.down) this.input.downPressed = true;
+      this.input.down = isDown;
     } else if (action === 'shoot') {
       if (isDown && !this.input.shoot) this.input.shootPressed = true;
       this.input.shoot = isDown;
@@ -294,7 +316,10 @@ export class PlatformerEngine {
     if (!this.running || !this.player) return;
     this.time += dt;
 
-    if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      if (this.shakeTimer === 0) this.shakeMag = 0;
+    }
 
     // Tick block bump & spring timers
     for (const [k, v] of this.bumpedBlocks.entries()) {
@@ -322,9 +347,25 @@ export class PlatformerEngine {
 
   consumeEdgeInputs() {
     this.input.jumpPressed = false;
-    this.input.jumpReleased = false;
+    this.input.upPressed = false;
+    this.input.downPressed = false;
     this.input.shootPressed = false;
     this.input.dashPressed = false;
+  }
+
+  detectAdjacentWall(pl) {
+    const topR = Math.floor((pl.y + 1) / TILE_SIZE);
+    const botR = Math.floor((pl.y + pl.h - 1) / TILE_SIZE);
+    const rightC = Math.floor((pl.x + pl.w + 1) / TILE_SIZE);
+    const leftC = Math.floor((pl.x - 1) / TILE_SIZE);
+
+    for (let r = topR; r <= botR; r++) {
+      if (this.isSolid(this.tileAt(rightC, r))) return 1;
+    }
+    for (let r = topR; r <= botR; r++) {
+      if (this.isSolid(this.tileAt(leftC, r))) return -1;
+    }
+    return 0;
   }
 
   updatePlayer(dt) {
@@ -332,31 +373,85 @@ export class PlatformerEngine {
     const phys = this.project.physics;
 
     if (pl.invulnTimer > 0) pl.invulnTimer = Math.max(0, pl.invulnTimer - dt);
+    if (pl.stompGraceTimer > 0) pl.stompGraceTimer = Math.max(0, pl.stompGraceTimer - dt);
     if (pl.shootCooldown > 0) pl.shootCooldown = Math.max(0, pl.shootCooldown - dt);
     if (pl.dashCooldown > 0) pl.dashCooldown = Math.max(0, pl.dashCooldown - dt);
+    if (pl.ladderCooldown > 0) pl.ladderCooldown = Math.max(0, pl.ladderCooldown - dt);
+    if (pl.dropThroughTimer > 0) pl.dropThroughTimer = Math.max(0, pl.dropThroughTimer - dt);
 
     // Smooth squash/stretch return to 1
     pl.squashX += (1 - pl.squashX) * Math.min(1, dt * 16);
     pl.squashY += (1 - pl.squashY) * Math.min(1, dt * 16);
 
-    // Check ladder overlap
+    // Check ladder overlap & ladder directly beneath feet
     const centerC = Math.floor((pl.x + pl.w / 2) / TILE_SIZE);
     const centerR = Math.floor((pl.y + pl.h / 2) / TILE_SIZE);
     const feetR = Math.floor((pl.y + pl.h - 1) / TILE_SIZE);
+    const belowFeetR = Math.floor((pl.y + pl.h + 1) / TILE_SIZE);
     const nearLadder =
       CLIMB_TILES.has(this.tileAt(centerC, centerR)) ||
       CLIMB_TILES.has(this.tileAt(centerC, feetR));
+    const ladderBelow = CLIMB_TILES.has(this.tileAt(centerC, belowFeetR));
 
-    if (nearLadder && (this.input.up || this.input.down)) {
-      pl.onLadder = true;
-      pl.jumpsLeft = pl.abilities.doubleJump ? 2 : 1;
-    } else if (!nearLadder) {
+    if (pl.ladderCooldown <= 0) {
+      if (nearLadder && this.input.up) {
+        pl.onLadder = true;
+        pl.dashTimer = 0;
+        pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
+      } else if ((nearLadder || ladderBelow) && this.input.down) {
+        pl.onLadder = true;
+        pl.dashTimer = 0;
+        pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
+        if (!nearLadder && ladderBelow) {
+          pl.y += 2; // step down smoothly onto ladder beneath platform
+        }
+      }
+    }
+    if (!nearLadder && !ladderBelow) {
       pl.onLadder = false;
+    }
+
+    // One-way platform drop-through tap window
+    if (this.input.downPressed && pl.onGround && !pl.onLadder) {
+      const botR = Math.floor((pl.y + pl.h + 1) / TILE_SIZE);
+      const leftC = Math.floor((pl.x + 0.5) / TILE_SIZE);
+      const rightC = Math.floor((pl.x + pl.w - 0.5) / TILE_SIZE);
+      let standingOnlyOneWay = false;
+      for (let c = leftC; c <= rightC; c++) {
+        const t = this.tileAt(c, botR);
+        if (this.isSolid(t)) {
+          standingOnlyOneWay = false;
+          break;
+        }
+        if (ONEWAY_TILES.has(t)) standingOnlyOneWay = true;
+      }
+      if (standingOnlyOneWay) {
+        pl.dropThroughTimer = 0.16;
+        pl.onGround = false;
+        pl.y += 2;
+      }
     }
 
     // Horizontal input
     const moveDir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
     if (moveDir !== 0) pl.facing = moveDir;
+
+    // Wall detection via 1px sensors + brief wall-coyote window
+    if (!pl.onGround && !pl.onLadder) {
+      const sensed = this.detectAdjacentWall(pl);
+      pl.wallDir = sensed;
+      if (sensed !== 0) {
+        pl.wallCoyoteDir = sensed;
+        pl.wallCoyoteTimer = 0.09;
+      } else {
+        pl.wallCoyoteTimer = Math.max(0, pl.wallCoyoteTimer - dt);
+        if (pl.wallCoyoteTimer === 0) pl.wallCoyoteDir = 0;
+      }
+    } else {
+      pl.wallDir = 0;
+      pl.wallCoyoteDir = 0;
+      pl.wallCoyoteTimer = 0;
+    }
 
     // Air Dash activation
     if (this.input.dashPressed && pl.abilities.airDash && pl.dashCooldown <= 0) {
@@ -365,6 +460,7 @@ export class PlatformerEngine {
       pl.vx = pl.facing * phys.runSpeed * 2.35;
       pl.vy = 0;
       pl.onLadder = false;
+      pl.jumpCuttable = false;
       pl.squashX = 1.32;
       pl.squashY = 0.72;
       this.sfx('spring');
@@ -372,7 +468,7 @@ export class PlatformerEngine {
     }
 
     if (pl.dashTimer > 0) {
-      pl.dashTimer -= dt;
+      pl.dashTimer = Math.max(0, pl.dashTimer - dt);
       pl.vy = 0;
       this.particles.push({
         x: pl.x + pl.w / 2,
@@ -403,7 +499,7 @@ export class PlatformerEngine {
       if (pl.onLadder) {
         pl.vy = ((this.input.down ? 1 : 0) - (this.input.up ? 1 : 0)) * 95;
       } else {
-        // Gravity (with slight wall-slide friction if enabled)
+        // Gravity (with Metroid-style wall-slide friction when pressing into wall)
         let grav = phys.gravity;
         if (pl.abilities.wallJump && pl.wallDir !== 0 && !pl.onGround && pl.vy > 0 && moveDir === pl.wallDir) {
           pl.vy = Math.min(pl.vy + grav * 0.35 * dt, 78);
@@ -413,43 +509,54 @@ export class PlatformerEngine {
       }
     }
 
-    // Coyote time & jump buffering
+    // Coyote time & jump buffering (Up also triggers jump ONLY when not on/near a ladder)
     if (pl.onGround) {
       pl.coyoteTimer = 0.10;
-      pl.jumpsLeft = pl.abilities.doubleJump ? 2 : 1;
+      pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
     } else {
       pl.coyoteTimer = Math.max(0, pl.coyoteTimer - dt);
     }
 
-    if (this.input.jumpPressed) {
+    const upActsAsJump = !nearLadder && !pl.onLadder;
+    const wantsJumpPress = this.input.jumpPressed || (upActsAsJump && this.input.upPressed);
+    const holdingJump = this.input.jump || (upActsAsJump && this.input.up);
+
+    if (wantsJumpPress) {
       pl.jumpBufferTimer = 0.11;
     } else {
       pl.jumpBufferTimer = Math.max(0, pl.jumpBufferTimer - dt);
     }
 
-    // Perform Jump (ground/coyote, ladder, wall jump, or double jump)
+    // Perform Jump (ground/coyote, ladder hop-off, wall kick, or mid-air double jump)
     if (pl.jumpBufferTimer > 0) {
       if (pl.coyoteTimer > 0 || pl.onLadder) {
+        if (pl.onLadder) pl.ladderCooldown = 0.2;
         pl.vy = -phys.jumpPower;
         pl.onGround = false;
         pl.onLadder = false;
+        pl.dashTimer = 0;
         pl.coyoteTimer = 0;
         pl.jumpBufferTimer = 0;
-        pl.jumpsLeft = pl.abilities.doubleJump ? 1 : 0;
+        pl.jumpCuttable = true;
         pl.squashX = 0.78;
         pl.squashY = 1.24;
         this.sfx('jump');
         this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h, '#e6e2d8', 5, 55, 160, 2);
-      } else if (pl.abilities.wallJump && pl.wallDir !== 0) {
+      } else if (pl.abilities.wallJump && pl.wallCoyoteDir !== 0) {
+        const kickDir = -pl.wallCoyoteDir;
         pl.vy = -phys.jumpPower * 0.94;
-        pl.vx = -pl.wallDir * phys.runSpeed * 1.15;
-        pl.facing = -pl.wallDir;
+        pl.vx = kickDir * phys.runSpeed * 1.15;
+        pl.facing = kickDir;
+        pl.dashTimer = 0;
+        pl.wallCoyoteTimer = 0;
+        pl.wallCoyoteDir = 0;
         pl.jumpBufferTimer = 0;
+        pl.jumpCuttable = true;
         pl.squashX = 0.76;
         pl.squashY = 1.25;
         this.sfx('jump');
         this.spawnParticles(
-          pl.wallDir > 0 ? pl.x + pl.w : pl.x,
+          kickDir < 0 ? pl.x + pl.w : pl.x,
           pl.y + pl.h / 2,
           '#73c8ff',
           6,
@@ -457,10 +564,12 @@ export class PlatformerEngine {
           140,
           2
         );
-      } else if (pl.abilities.doubleJump && pl.jumpsLeft > 0) {
+      } else if (pl.abilities.doubleJump && pl.airJumpsLeft > 0) {
         pl.vy = -phys.jumpPower * 0.9;
-        pl.jumpsLeft--;
+        pl.airJumpsLeft--;
+        pl.dashTimer = 0;
         pl.jumpBufferTimer = 0;
+        pl.jumpCuttable = true;
         pl.squashX = 0.76;
         pl.squashY = 1.26;
         this.sfx('jump');
@@ -468,9 +577,13 @@ export class PlatformerEngine {
       }
     }
 
-    // Variable jump height (release Jump early for crisp Mario short-hop)
-    if (this.input.jumpReleased && pl.vy < -80) {
+    // Variable jump height (applies only to player-initiated jumps, never springs/stomps)
+    if (!holdingJump && pl.jumpCuttable && pl.vy < -80) {
       pl.vy *= 0.48;
+      pl.jumpCuttable = false;
+    }
+    if (pl.vy >= 0) {
+      pl.jumpCuttable = false;
     }
 
     // Arm Cannon Blaster fire!
@@ -490,9 +603,11 @@ export class PlatformerEngine {
       this.spawnParticles(bx + 2, by + 2, '#73c8ff', 4, 55, 0, 2);
     }
 
+    // Snapshot vertical velocity before Y collision for reliable enemy stomp checks
+    pl.prevVy = pl.vy;
+
     // Move & Collide X
     pl.x += pl.vx * dt;
-    pl.wallDir = 0;
     this.resolvePlayerX(pl);
 
     // Move & Collide Y
@@ -548,7 +663,6 @@ export class PlatformerEngine {
         if (this.isSolid(this.tileAt(rightC, r))) {
           pl.x = rightC * TILE_SIZE - pl.w;
           pl.vx = 0;
-          pl.wallDir = 1;
           break;
         }
       }
@@ -558,7 +672,6 @@ export class PlatformerEngine {
         if (this.isSolid(this.tileAt(leftC, r))) {
           pl.x = (leftC + 1) * TILE_SIZE;
           pl.vx = 0;
-          pl.wallDir = -1;
           break;
         }
       }
@@ -571,28 +684,47 @@ export class PlatformerEngine {
 
     if (pl.vy >= 0) {
       const botR = Math.floor((pl.y + pl.h) / TILE_SIZE);
+      let landed = false;
       for (let c = leftC; c <= rightC; c++) {
         const t = this.tileAt(c, botR);
         const tileTop = botR * TILE_SIZE;
-        const hitOneWay = ONEWAY_TILES.has(t) && prevBottom <= tileTop + 3 && !this.input.down;
+        const hitOneWay =
+          ONEWAY_TILES.has(t) &&
+          prevBottom <= tileTop + 3 &&
+          !this.input.down &&
+          pl.dropThroughTimer <= 0;
         if (this.isSolid(t) || hitOneWay) {
-          pl.y = tileTop - pl.h;
-          pl.vy = 0;
-          pl.onGround = true;
+          if (!landed) {
+            pl.y = tileTop - pl.h;
+            pl.vy = 0;
+            pl.onGround = true;
+            landed = true;
+          }
           if (t === TILES.ICE) pl.onIce = true;
-          break;
         }
       }
     } else if (pl.vy < 0) {
       const topR = Math.floor(pl.y / TILE_SIZE);
+      const centerX = pl.x + pl.w / 2;
+      let bestCol = null;
+      let bestDist = Infinity;
+      let bestTile = TILES.EMPTY;
+
       for (let c = leftC; c <= rightC; c++) {
         const t = this.tileAt(c, topR);
         if (this.isSolid(t)) {
-          pl.y = (topR + 1) * TILE_SIZE;
-          pl.vy = 0;
-          this.bonkBlock(c, topR, t);
-          break;
+          const dist = Math.abs((c + 0.5) * TILE_SIZE - centerX);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestCol = c;
+            bestTile = t;
+          }
         }
+      }
+      if (bestCol !== null) {
+        pl.y = (topR + 1) * TILE_SIZE;
+        pl.vy = 0;
+        this.bonkBlock(bestCol, topR, bestTile);
       }
     }
   }
@@ -658,7 +790,7 @@ export class PlatformerEngine {
         } else if (t === TILES.POWER_DOUBLEJUMP) {
           this.grid[r][c] = TILES.EMPTY;
           pl.abilities.doubleJump = true;
-          pl.jumpsLeft = 2;
+          pl.airJumpsLeft = 1;
           this.sfx('powerup');
           this.spawnParticles(cx, cy, '#7be05a', 16, 110, 80, 3);
           this.onPickup('SPACE JUMP BOOTS!', 'Press Jump again in mid-air for a Double Jump');
@@ -671,14 +803,23 @@ export class PlatformerEngine {
         } else if (t === TILES.SPRING && pl.vy >= -20) {
           pl.vy = -this.project.physics.jumpPower * 1.48;
           pl.onGround = false;
-          pl.jumpsLeft = pl.abilities.doubleJump ? 1 : 0;
+          pl.onLadder = false;
+          pl.dashTimer = 0;
+          pl.coyoteTimer = 0;
+          pl.jumpCuttable = false;
+          pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
           pl.squashX = 0.72;
           pl.squashY = 1.32;
           this.springAnim.set(`${c},${r}`, 0.2);
           this.sfx('spring');
           this.spawnParticles(cx, cy, '#ffd23f', 8, 90, 140, 2);
+        } else if (t === TILES.LAVA) {
+          // Magma pits respawn cleanly rather than bouncing and falling through into void
+          this.hurtPlayer(99);
+          return;
         } else if (HAZARD_TILES.has(t)) {
-          this.hurtPlayer(1);
+          const respawned = this.hurtPlayer(1);
+          if (respawned) return;
         } else if (t === TILES.GOAL) {
           this.won = true;
           this.sfx('win');
@@ -689,6 +830,7 @@ export class PlatformerEngine {
             totalCoins: this.totalCoins,
             time: this.elapsed,
           });
+          return;
         }
       }
     }
@@ -696,15 +838,17 @@ export class PlatformerEngine {
 
   hurtPlayer(amount) {
     const pl = this.player;
-    if (amount < 50 && pl.invulnTimer > 0) return;
+    if (amount < 50 && pl.invulnTimer > 0) return false;
 
     pl.hp -= amount;
+    pl.dashTimer = 0;
+    pl.onLadder = false;
+    pl.jumpCuttable = false;
     this.sfx('hurt');
     this.triggerShake(5, 0.2);
     this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h / 2, '#e84138', 12, 110, 240, 3);
 
     if (pl.hp <= 0) {
-      // Respawn at checkpoint or start
       const target = this.activeCheckpoint || this.spawnPos;
       pl.x = target.x;
       pl.y = target.y;
@@ -712,11 +856,21 @@ export class PlatformerEngine {
       pl.vy = 0;
       pl.hp = pl.maxHp;
       pl.invulnTimer = 1.2;
-    } else {
-      pl.invulnTimer = 1.2;
-      pl.vy = -210;
-      pl.vx = -pl.facing * 120;
+      pl.coyoteTimer = 0;
+      pl.jumpBufferTimer = 0;
+      pl.wallDir = 0;
+      pl.wallCoyoteDir = 0;
+      pl.wallCoyoteTimer = 0;
+      pl.ladderCooldown = 0;
+      pl.dropThroughTimer = 0;
+      pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
+      return true;
     }
+
+    pl.invulnTimer = 1.2;
+    pl.vy = -210;
+    pl.vx = -pl.facing * 120;
+    return false;
   }
 
   updateProjectiles(dt) {
@@ -767,30 +921,57 @@ export class PlatformerEngine {
 
   updateEnemies(dt) {
     const pl = this.player;
+    const prevPlayerVy = pl.prevVy;
+    let stompedThisFrame = false;
+
     for (const e of this.enemies) {
       if (!e.alive) continue;
+
+      // Activate only once near player so off-screen enemies don't suicide before arrival
+      if (!e.activated) {
+        if (Math.abs(e.x - pl.x) < 270) {
+          e.activated = true;
+        } else {
+          continue;
+        }
+      }
+
       if (e.hurtTimer > 0) e.hurtTimer = Math.max(0, e.hurtTimer - dt);
+      const prevEnemyY = e.y;
 
       if (e.type === TILES.ENEMY_FLYER) {
         e.phase += dt * 3.4;
         e.x += e.vx * dt;
         e.y = e.startY + Math.sin(e.phase) * 14;
+
+        // Keep Flyer patrolling within ±5.5 tiles of home and push cleanly out of solid walls
+        const patrolRadius = 5.5 * TILE_SIZE;
+        if (e.x > e.startX + patrolRadius) {
+          e.x = e.startX + patrolRadius;
+          e.vx = -Math.abs(e.vx);
+        } else if (e.x < e.startX - patrolRadius) {
+          e.x = e.startX - patrolRadius;
+          e.vx = Math.abs(e.vx);
+        }
+
         const checkC = Math.floor((e.vx > 0 ? e.x + e.w : e.x) / TILE_SIZE);
         const midR = Math.floor((e.y + e.h / 2) / TILE_SIZE);
         if (this.isSolid(this.tileAt(checkC, midR))) {
+          e.x = e.vx > 0 ? checkC * TILE_SIZE - e.w : (checkC + 1) * TILE_SIZE;
           e.vx = -e.vx;
         }
       } else {
-        // Grounded enemies
-        e.vy = Math.min(e.vy + 900 * dt, 420);
-
+        // Grounded enemies: check hop trigger BEFORE applying gravity
         if (e.type === TILES.ENEMY_HOPPER) {
           e.hopTimer -= dt;
-          if (e.hopTimer <= 0 && e.vy === 0) {
+          if (e.hopTimer <= 0 && e.onGround) {
             e.vy = -255;
+            e.onGround = false;
             e.hopTimer = 1.15;
           }
         }
+
+        e.vy = Math.min(e.vy + 900 * dt, 420);
 
         // Move X
         e.x += e.vx * dt;
@@ -811,26 +992,32 @@ export class PlatformerEngine {
 
         // Move Y
         e.y += e.vy * dt;
+        e.onGround = false;
         const leftC = Math.floor((e.x + 1) / TILE_SIZE);
         const rightC = Math.floor((e.x + e.w - 1) / TILE_SIZE);
         if (e.vy >= 0) {
           const floorR = Math.floor((e.y + e.h) / TILE_SIZE);
-          let grounded = false;
           for (let c = leftC; c <= rightC; c++) {
             const t = this.tileAt(c, floorR);
             if (this.isSolid(t) || ONEWAY_TILES.has(t)) {
               e.y = floorR * TILE_SIZE - e.h;
               e.vy = 0;
-              grounded = true;
+              e.onGround = true;
               break;
             }
           }
-          // Edge-Smart enemy checks ledge ahead
-          if (grounded && e.type === TILES.ENEMY_EDGE) {
+          // Edge-Smart enemy checks ledge ahead (and avoids 60Hz jitter on 1-tile pillars)
+          if (e.onGround && e.type === TILES.ENEMY_EDGE) {
             const aheadC = Math.floor((e.vx > 0 ? e.x + e.w + 2 : e.x - 2) / TILE_SIZE);
-            const belowT = this.tileAt(aheadC, floorR);
-            if (!this.isSolid(belowT) && !ONEWAY_TILES.has(belowT)) {
+            const behindC = Math.floor((e.vx > 0 ? e.x - 2 : e.x + e.w + 2) / TILE_SIZE);
+            const belowAhead = this.tileAt(aheadC, floorR);
+            const belowBehind = this.tileAt(behindC, floorR);
+            const hasAhead = this.isSolid(belowAhead) || ONEWAY_TILES.has(belowAhead);
+            const hasBehind = this.isSolid(belowBehind) || ONEWAY_TILES.has(belowBehind);
+            if (!hasAhead && hasBehind) {
               e.vx = -e.vx;
+            } else if (!hasAhead && !hasBehind) {
+              e.x = Math.floor((e.x + e.w / 2) / TILE_SIZE) * TILE_SIZE + 1;
             }
           }
         } else {
@@ -843,21 +1030,30 @@ export class PlatformerEngine {
             }
           }
         }
+
+        // Cull enemies that fall into pits/lava
+        if (e.y > this.rows * TILE_SIZE + 64) {
+          e.alive = false;
+          continue;
+        }
       }
 
       // Player vs Enemy interaction
       if (this.aabb(pl, e)) {
-        const isStomp =
-          pl.abilities.stomp &&
-          pl.vy > 0 &&
-          pl.y + pl.h - pl.vy * dt <= e.y + 7;
+        const playerFalling = prevPlayerVy > 0 || stompedThisFrame || pl.stompGraceTimer > 0;
+        const playerAbove = pl.y + pl.h - Math.max(0, prevPlayerVy) * dt <= Math.min(e.y, prevEnemyY) + 8;
+        const isStomp = pl.abilities.stomp && playerFalling && (playerAbove || stompedThisFrame);
 
         if (isStomp) {
           e.alive = false;
-          pl.vy = this.input.jump
+          stompedThisFrame = true;
+          pl.stompGraceTimer = 0.08;
+          pl.vy = this.input.jump || this.input.up
             ? -this.project.physics.jumpPower * 0.95
             : -this.project.physics.jumpPower * 0.62;
-          pl.jumpsLeft = pl.abilities.doubleJump ? 1 : 0;
+          pl.jumpCuttable = false;
+          pl.dashTimer = 0;
+          pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
           pl.squashX = 1.25;
           pl.squashY = 0.78;
           this.sfx('stomp');
@@ -885,33 +1081,35 @@ export class PlatformerEngine {
     return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   }
 
-  render(ctx, viewW, viewH) {
+  render(ctx, viewW, viewH, frameDt = 1 / 60) {
     if (!this.player) return;
 
-    // Fit level vertically cleanly with crisp integer/retro zoom
+    // Fit level vertically cleanly with crisp retro zoom
     const worldH = this.rows * TILE_SIZE;
     const worldW = this.cols * TILE_SIZE;
-    const scale = Math.max(2, Math.min(3.5, viewH / worldH));
+    const rawScale = Math.max(2, Math.min(3.5, viewH / worldH));
+    const scale = Math.round(rawScale * 2) / 2; // snap to 0.5x steps to minimize pixel shimmer
     const visW = viewW / scale;
     const visH = viewH / scale;
 
-    // Smooth camera follow with subtle look-ahead
+    // Framerate-independent smooth camera follow
     const targetCamX = Math.max(
       0,
-      Math.min(worldW - visW, this.player.x + this.player.facing * 24 - visW * 0.45)
+      Math.min(Math.max(0, worldW - visW), this.player.x + this.player.facing * 24 - visW * 0.45)
     );
     const targetCamY = Math.max(
       0,
       Math.min(Math.max(0, worldH - visH), this.player.y - visH * 0.55)
     );
-    this.camX += (targetCamX - this.camX) * 0.14;
-    this.camY += (targetCamY - this.camY) * 0.14;
+    const camAlpha = 1 - Math.exp(-9 * Math.min(0.05, frameDt));
+    this.camX += (targetCamX - this.camX) * camAlpha;
+    this.camY += (targetCamY - this.camY) * camAlpha;
 
     let shakeX = 0;
     let shakeY = 0;
     if (this.shakeTimer > 0) {
-      shakeX = (Math.random() - 0.5) * 2 * this.shakeMag;
-      shakeY = (Math.random() - 0.5) * 2 * this.shakeMag;
+      shakeX = Math.round((Math.random() - 0.5) * 2 * this.shakeMag);
+      shakeY = Math.round((Math.random() - 0.5) * 2 * this.shakeMag);
     }
 
     drawWorldBackground(ctx, this.project.theme, this.camX * scale, viewW, viewH, this.time);
@@ -935,7 +1133,7 @@ export class PlatformerEngine {
         let y = r * TILE_SIZE;
         const key = `${c},${r}`;
 
-        // Gentle bob for coins, hearts, upgrades, goal
+        // Gentle bob for coins, hearts, upgrades
         if (
           t === TILES.COIN ||
           t === TILES.HEART ||
@@ -1000,8 +1198,8 @@ export class PlatformerEngine {
     const blinkHide = pl.invulnTimer > 0 && Math.floor(pl.invulnTimer * 18) % 2 === 0;
     if (!blinkHide) {
       let heroKey = 'hero_idle';
-      if (!pl.onGround) heroKey = 'hero_jump';
-      else if (Math.abs(pl.vx) > 15 && Math.floor(pl.runAnim) % 2 === 0) heroKey = 'hero_run';
+      if (!pl.onGround && !pl.onLadder) heroKey = 'hero_jump';
+      else if ((Math.abs(pl.vx) > 15 || (pl.onLadder && Math.abs(pl.vy) > 10)) && Math.floor(this.time * 9) % 2 === 0) heroKey = 'hero_run';
 
       const heroSpr = this.spriteRenderer.getCanvas(heroKey);
       if (heroSpr) {
@@ -1055,11 +1253,18 @@ export class PlatformerEngine {
   renderHud(ctx, viewW) {
     const pl = this.player;
     ctx.save();
+    ctx.imageSmoothingEnabled = false;
 
-    // Left HUD pill: Hearts + Coins
+    const coinStr = `${this.coins}/${this.totalCoins}`;
+    ctx.font = '700 13px "Silkscreen", monospace';
+    const coinTextW = ctx.measureText(coinStr).width;
+    const coinX = Math.max(118, 28 + pl.maxHp * 20);
+    const leftPillW = coinX + 22 + coinTextW + 14;
+
+    // Dynamic Left HUD pill: Hearts + Coins
     ctx.fillStyle = 'rgba(15, 18, 26, 0.78)';
     ctx.beginPath();
-    ctx.roundRect(12, 12, 232, 34, 8);
+    ctx.roundRect(12, 12, leftPillW, 34, 8);
     ctx.fill();
 
     // Hearts
@@ -1068,7 +1273,6 @@ export class PlatformerEngine {
       const hx = 20 + i * 20;
       if (heartSpr) {
         ctx.globalAlpha = i < pl.hp ? 1 : 0.22;
-        ctx.imageSmoothingEnabled = false;
         ctx.drawImage(heartSpr, hx, 20, 18, 18);
       }
     }
@@ -1076,11 +1280,9 @@ export class PlatformerEngine {
 
     // Coin count
     const coinSpr = this.spriteRenderer.getCanvas('coin');
-    const coinX = Math.max(125, 28 + pl.maxHp * 20);
     if (coinSpr) ctx.drawImage(coinSpr, coinX, 20, 18, 18);
-    ctx.font = '700 13px "Silkscreen", monospace';
     ctx.fillStyle = '#ffd23f';
-    ctx.fillText(`${this.coins}/${this.totalCoins}`, coinX + 22, 34);
+    ctx.fillText(coinStr, coinX + 22, 34);
 
     // Right HUD pill: Active Abilities + Timer
     const badges = [];
