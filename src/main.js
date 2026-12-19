@@ -12,6 +12,12 @@ import { ProjectStore } from './project.js';
 import { PlatformerEngine } from './engine.js';
 import { LevelEditor } from './levelEditor.js';
 import { PixelEditor } from './pixelEditor.js';
+import { GamesModal } from './gamesModal.js';
+import {
+  SHARE_HASH_PREFIX,
+  encodeSharedGame,
+  decodeSharedHash,
+} from './shareCodec.js';
 
 // Core singletons
 const store = new ProjectStore();
@@ -23,6 +29,11 @@ let isPlaying = false;
 let touchPadEnabled = 'ontouchstart' in window && navigator.maxTouchPoints > 0;
 let pickupToastTimer = null;
 let statusToastTimer = null;
+
+// Memory-only Read-Only Shared Sandbox state (never writes to localStorage automatically)
+let sharedPreviewProject = null;
+let sharedSpriteRenderer = null;
+let shareModalSlotId = null;
 
 // Track held physical key codes per logical action so releasing one alias doesn't cancel another
 const heldActionKeys = {
@@ -52,6 +63,8 @@ const playOverlay = document.getElementById('play-overlay');
 const pickupToast = document.getElementById('pickup-toast');
 const touchControls = document.getElementById('touch-controls');
 const titleInput = document.getElementById('project-title-input');
+const sharedBanner = document.getElementById('shared-banner');
+const shareModal = document.getElementById('share-modal');
 
 function showStatusToast(msg) {
   const el = document.getElementById('status-toast');
@@ -59,7 +72,7 @@ function showStatusToast(msg) {
   el.textContent = msg;
   el.classList.remove('hidden');
   clearTimeout(statusToastTimer);
-  statusToastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+  statusToastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
 }
 
 function showPickupToast(title, desc) {
@@ -80,10 +93,14 @@ const engine = new PlatformerEngine({
   spriteRenderer,
   audio,
   onWin({ coins, totalCoins, time }) {
+    const activeProj = sharedPreviewProject || store.project;
     document.getElementById('overlay-badge').textContent = 'COURSE CLEAR!';
-    document.getElementById('overlay-title').textContent = store.project.title.toUpperCase();
+    document.getElementById('overlay-title').textContent = activeProj.title.toUpperCase();
     document.getElementById('overlay-stats').textContent =
       `Coins: ${coins}/${totalCoins}  ·  Time: ${time.toFixed(1)}s`;
+    document.getElementById('btn-overlay-edit').textContent = sharedPreviewProject
+      ? 'Back to My Studio'
+      : '✎ Back to Editor';
     playOverlay.classList.remove('hidden');
   },
   onPickup(title, desc) {
@@ -123,6 +140,28 @@ const pixelEditor = new PixelEditor({
   },
   onToolChange(tool) {
     updateArtToolUI(tool);
+  },
+});
+
+// My Games Library Modal
+const gamesModal = new GamesModal({
+  store,
+  onBeforeOpen() {
+    if (sharedPreviewProject) exitSharedPreview({ silent: true });
+    if (isPlaying) stopPlay();
+    releaseAllInputs();
+  },
+  onPlayGame() {
+    startPlay();
+  },
+  onShareGame(slotId) {
+    openShareModal(slotId);
+  },
+  onToast(msg) {
+    showStatusToast(msg);
+  },
+  onRequestImport() {
+    document.getElementById('file-load-input').click();
   },
 });
 
@@ -189,6 +228,9 @@ function syncTopbarPlayDisabledState() {
 }
 
 function switchTab(tab) {
+  if (sharedPreviewProject && tab !== 'level') {
+    exitSharedPreview({ silent: true });
+  }
   if (isPlaying && tab !== 'level') {
     stopPlay();
   }
@@ -231,18 +273,24 @@ function startPlay() {
   mainCanvas.classList.remove('pan-cursor');
 
   playBtn.classList.add('playing');
-  playBtnIcon.textContent = '✎';
-  playBtnLabel.textContent = 'EDIT';
+  playBtnIcon.textContent = sharedPreviewProject ? '✕' : '✎';
+  playBtnLabel.textContent = sharedPreviewProject ? 'EXIT' : 'EDIT';
 
   syncTopbarPlayDisabledState();
   syncTouchPadVisibility();
-  engine.start(store.project);
+  engine.spriteRenderer = sharedPreviewProject ? sharedSpriteRenderer : spriteRenderer;
+  engine.start(sharedPreviewProject || store.project);
   resizeMainCanvas();
 }
 
 function stopPlay() {
+  if (sharedPreviewProject) {
+    exitSharedPreview();
+    return;
+  }
   isPlaying = false;
   engine.stop();
+  engine.spriteRenderer = spriteRenderer;
   releaseAllInputs();
   playOverlay.classList.add('hidden');
   pickupToast.classList.add('hidden');
@@ -259,6 +307,135 @@ function stopPlay() {
   syncTopbarPlayDisabledState();
   touchControls.classList.add('hidden');
   resizeMainCanvas();
+}
+
+// ===================== Share Modal & Memory-Only Shared Sandbox =====================
+function isShareModalOpen() {
+  return !shareModal.classList.contains('hidden');
+}
+
+function closeShareModal() {
+  shareModal.classList.add('hidden');
+  shareModalSlotId = null;
+}
+
+async function openShareModal(slotId = null) {
+  if (isPlaying && !sharedPreviewProject) stopPlay();
+  releaseAllInputs();
+
+  let targetProject = sharedPreviewProject || store.project;
+  shareModalSlotId = null;
+  if (slotId) {
+    const found = store.listGames().find((g) => g.id === slotId);
+    if (found) {
+      targetProject = found.project;
+      shareModalSlotId = slotId;
+    }
+  }
+
+  const nameEl = document.getElementById('share-game-name');
+  const statsEl = document.getElementById('share-link-stats');
+  const urlInput = document.getElementById('share-url-input');
+  const warnEl = document.getElementById('share-warning-note');
+  const copyBtn = document.getElementById('btn-copy-share-url');
+
+  nameEl.textContent = targetProject.title;
+  statsEl.textContent = 'Encoding link...';
+  urlInput.value = '';
+  warnEl.classList.add('hidden');
+  copyBtn.disabled = true;
+  copyBtn.textContent = 'Copy Link';
+
+  shareModal.classList.remove('hidden');
+
+  try {
+    const { hash, stats } = await encodeSharedGame(targetProject);
+    const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
+    urlInput.value = fullUrl;
+    copyBtn.disabled = false;
+
+    const parts = [`${fullUrl.length.toLocaleString()} chars`];
+    if (stats.customSpriteCount > 0) {
+      parts.push(`${stats.customSpriteCount} custom sprite${stats.customSpriteCount === 1 ? '' : 's'}`);
+    } else {
+      parts.push('compact link');
+    }
+    statsEl.textContent = parts.join(' · ');
+
+    if (stats.isLongUrl) {
+      warnEl.textContent = 'This game has lots of custom pixel art, so the link is a bit long. It works in Chrome, or you can use Download .json for sharing.';
+      warnEl.classList.remove('hidden');
+    }
+  } catch (err) {
+    statsEl.textContent = 'Too large for URL';
+    warnEl.textContent = err?.message || 'Could not create share link — use Download .json instead.';
+    warnEl.classList.remove('hidden');
+  }
+}
+
+function clearShareHashFromUrl() {
+  if (window.location.hash && window.location.hash.startsWith('#play=')) {
+    try {
+      history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    } catch {
+      window.location.hash = '';
+    }
+  }
+}
+
+function enterSharedPreview(project) {
+  if (gamesModal.isOpen()) gamesModal.close();
+  if (isShareModalOpen()) closeShareModal();
+
+  sharedPreviewProject = project;
+  sharedSpriteRenderer = new SpriteRenderer(project.sprites);
+  document.getElementById('shared-banner-title').textContent = project.title;
+  sharedBanner.classList.remove('hidden');
+  startPlay();
+}
+
+function exitSharedPreview({ silent = false } = {}) {
+  sharedPreviewProject = null;
+  sharedSpriteRenderer = null;
+  sharedBanner.classList.add('hidden');
+  clearShareHashFromUrl();
+
+  isPlaying = false;
+  engine.stop();
+  engine.spriteRenderer = spriteRenderer;
+  engine.clearGhostTrail();
+  releaseAllInputs();
+
+  playOverlay.classList.add('hidden');
+  pickupToast.classList.add('hidden');
+  levelSidebar.classList.remove('collapsed');
+  editorSubbar.classList.remove('hidden');
+  playSubbar.classList.add('hidden');
+  mainCanvas.classList.remove('playing-cursor');
+  levelEditor.updateCursor();
+
+  playBtn.classList.remove('playing');
+  playBtnIcon.textContent = '▶';
+  playBtnLabel.textContent = 'PLAY';
+
+  syncTopbarPlayDisabledState();
+  touchControls.classList.add('hidden');
+  resizeMainCanvas();
+  if (!silent) {
+    showStatusToast('Returned to your studio');
+  }
+}
+
+async function checkSharedHashOnUrl() {
+  const hash = window.location.hash || '';
+  if (!hash.startsWith('#play=')) return;
+  try {
+    const { project } = await decodeSharedHash(hash);
+    enterSharedPreview(project);
+  } catch (err) {
+    clearShareHashFromUrl();
+    showStatusToast(err?.message || 'That shared game link was invalid — opened your studio instead.');
+  }
 }
 
 function syncTouchPadVisibility() {
@@ -732,7 +909,8 @@ function bindControls() {
 
   store.onChange((_, reason) => {
     syncTopbarPlayDisabledState();
-    if (reason === 'history' || reason === 'import' || reason === 'template') {
+    gamesModal.syncCountBadge();
+    if (reason === 'history' || reason === 'import' || reason === 'template' || reason === 'switch') {
       titleInput.value = store.project.title;
       spriteRenderer.rebuildAll(store.project.sprites);
       refreshTilePaletteThumbnails();
@@ -741,11 +919,16 @@ function bindControls() {
       syncFeelLabUI();
       pixelEditor.render();
       if (activeTab === 'sound') renderSoundCards();
+    } else if (reason === 'title') {
+      titleInput.value = store.project.title;
     }
-    if (reason === 'import' || reason === 'template') {
+    if (reason === 'import' || reason === 'template' || reason === 'switch') {
       engine.clearGhostTrail();
       levelEditor.camX = 0;
       levelEditor.camY = 0;
+    }
+    if (store.lastStorageError) {
+      showStatusToast('Browser storage full — export & delete old games to keep saving.');
     }
   });
   syncTopbarPlayDisabledState();
@@ -765,9 +948,10 @@ function bindControls() {
     if (!file) return;
     try {
       await store.importJsonFile(file);
-      showStatusToast(`Loaded "${store.project.title}"!`);
-    } catch {
-      showStatusToast('Could not read that JSON file.');
+      if (gamesModal.isOpen()) gamesModal.close();
+      showStatusToast(`Imported "${store.project.title}" into My Games!`);
+    } catch (err) {
+      showStatusToast(err?.message || 'Could not read that JSON file.');
     }
     fileInput.value = '';
   });
@@ -875,6 +1059,68 @@ function bindControls() {
     showStatusToast('Reset all 8-bit sounds to defaults');
   });
 
+  // Share button & Share Modal controls
+  document.getElementById('btn-share-game').addEventListener('click', () => openShareModal(null));
+  document.getElementById('btn-close-share-modal').addEventListener('click', closeShareModal);
+  shareModal.addEventListener('click', (e) => {
+    if (e.target === shareModal) closeShareModal();
+  });
+
+  document.getElementById('btn-copy-share-url').addEventListener('click', async () => {
+    const urlInput = document.getElementById('share-url-input');
+    const url = urlInput.value;
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      urlInput.focus();
+      urlInput.select();
+      document.execCommand('copy');
+    }
+    const btn = document.getElementById('btn-copy-share-url');
+    btn.textContent = 'Copied!';
+    showStatusToast('Share link copied to clipboard!');
+    setTimeout(() => {
+      btn.textContent = 'Copy Link';
+    }, 1800);
+  });
+
+  document.getElementById('btn-share-download-json').addEventListener('click', () => {
+    if (sharedPreviewProject && !shareModalSlotId) {
+      const safeName = (sharedPreviewProject.title || 'shared-game')
+        .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'shared-game';
+      const blob = new Blob([JSON.stringify(sharedPreviewProject, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeName}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } else {
+      store.exportJson(shareModalSlotId);
+    }
+    showStatusToast('Downloaded .json backup!');
+  });
+
+  // Shared Sandbox Banner actions (explicit user opt-in to save)
+  document.getElementById('btn-shared-save-copy').addEventListener('click', () => {
+    if (!sharedPreviewProject) return;
+    const res = store.addSharedProject(sharedPreviewProject);
+    if (!res.ok) {
+      showStatusToast(res.error);
+      return;
+    }
+    const savedTitle = res.slot.project.title;
+    exitSharedPreview({ silent: true });
+    showStatusToast(`Saved "${savedTitle}" to My Games!`);
+  });
+
+  document.getElementById('btn-shared-exit').addEventListener('click', () => {
+    exitSharedPreview();
+  });
+
   // On-Screen Touch Gamepad buttons (pointer-captured & contextmenu-safe)
   touchControls.addEventListener('contextmenu', (e) => e.preventDefault());
   document.querySelectorAll('.touch-btn').forEach((btn) => {
@@ -940,6 +1186,22 @@ function mapKeyToAction(code) {
 }
 
 window.addEventListener('keydown', (e) => {
+  if (isShareModalOpen()) {
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      closeShareModal();
+    }
+    return;
+  }
+
+  if (gamesModal.isOpen()) {
+    if (e.code === 'Escape' && !isTextInputFocused()) {
+      e.preventDefault();
+      gamesModal.close();
+    }
+    return;
+  }
+
   if (isTextInputFocused()) return;
 
   // Ctrl+Enter or P toggles Play/Edit cleanly without hijacking keyboard Tab accessibility
@@ -1079,4 +1341,6 @@ buildThemePicker();
 buildSpriteList();
 buildFeelLab();
 bindControls();
+window.addEventListener('hashchange', checkSharedHashOnUrl);
+checkSharedHashOnUrl();
 requestAnimationFrame(tick);

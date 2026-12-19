@@ -13,7 +13,8 @@ Once merged to `main` and GitHub Pages is set to **GitHub Actions** (Repo **Sett
 - **Live 16×16 Pixel Art Studio:** Repaint the Hero (`Idle`, `Run`, `Jump` with onion-skinning), Enemies, and Tiles using NES/SNES palettes, symmetry mirror, and flood fill—changes appear live in your level.
 - **Hero & Feel Lab:** Instant presets (*Mario × Metroid*, *Classic NES Mario*, *Super Metroid*, *Hyper Runner*) plus physics sliders and ability toggles.
 - **8-Bit Sound Lab:** Customizable procedural Web Audio API retro SFX (`Jump`, `Coin`, `Blaster`, `Block Break`, `Stomp`, `Spring`, `Power-Up`, `Hurt`, `Win`).
-- **Save & Load:** Autosaves in the browser and exports/imports clean `.json` project files.
+- **My Games Library (Multiple Save Slots & Cloning):** Store up to 40 games locally in your browser with live pixel-art preview thumbnails, one-click **Clone** (Scratch-style remixing), inline renaming, quick play, and non-destructive `.json` Export/Import.
+- **Safe Serverless Shareable Links:** Click **Share** to generate a compact `#play=v1.` link (delta-encoded & deflated in the browser, \$0 storage). Friends open shared links in a **read-only memory sandbox** (strict CSP, zip-bomb cap, prototype-pollution guard, enemy cap) that never touches their saved games unless they click **Save Copy to My Games**.
 
 ## Playtest Controls
 | Action | Keyboard | Touchscreen |
@@ -26,11 +27,17 @@ Once merged to `main` and GitHub Pages is set to **GitHub Actions** (Repo **Sett
 | Flip Edit ↔ Play | `P` or `Ctrl+Enter` (`Esc` to exit play) | Top `PLAY` / `EDIT` button |
 | Restart Run | `R` | `↻ Restart` button |
 
-## Run Locally
+## Run Locally & Tests
 No build step or dependencies required—serve the repo root with any static HTTP server:
 
 ```bash
 python3 -m http.server 8080
+```
+
+Run the codec & security unit tests (Node 22+):
+
+```bash
+node --test tests/shareCodec.test.mjs
 ```
 
 Then open `http://localhost:8080`.
