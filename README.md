@@ -15,6 +15,7 @@ Once merged to `main` and GitHub Pages is set to **GitHub Actions** (Repo **Sett
 - **8-Bit Sound Lab:** Customizable procedural Web Audio API retro SFX (`Jump`, `Coin`, `Blaster`, `Block Break`, `Stomp`, `Spring`, `Power-Up`, `Hurt`, `Win`).
 - **My Games Library (Multiple Save Slots & Cloning):** Store up to 40 games locally in your browser with live pixel-art preview thumbnails, one-click **Clone** (Scratch-style remixing), inline renaming, quick play, and non-destructive `.json` Export/Import.
 - **Safe Serverless Shareable Links:** Click **Share** to generate a compact `#play=v1.` link (delta-encoded & deflated in the browser, \$0 storage). Friends open shared links in a **read-only memory sandbox** (strict CSP, zip-bomb cap, prototype-pollution guard, enemy cap) that never touches their saved games unless they click **Save Copy to My Games**.
+- **Mobile Handheld Player (Portrait Game Boy & Landscape GBA):** Opening a game or shared link on a phone switches into a dedicated handheld console—with an unobstructed top screen + docked tactile controller deck in portrait, full-bleed controls in landscape, continuous sliding multi-touch D-Pad, ability-aware `FIRE`/`DASH` buttons that pop in when unlocked, and a **Tap to Play** iOS audio-unlock screen.
 
 ## Playtest Controls
 | Action | Keyboard | Touchscreen |
