@@ -1,6 +1,10 @@
 import {
   DEFAULT_ENEMY_CONFIG,
+  MAX_COLS,
   MAX_ROOMS,
+  MAX_ROWS,
+  MIN_COLS,
+  MIN_ROWS,
   PHYSICS_PRESETS,
   TILE_SIZE,
   TILES,
@@ -20,8 +24,6 @@ const LIBRARY_STORAGE_KEY = 'retro_platformer_studio_library_v2';
 const MAX_HISTORY = 35;
 const MAX_SLOTS = 40;
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
-const MAX_COLS = 256;
-const MAX_ROWS = 64;
 const VALID_WAVES = new Set(['square', 'triangle', 'sawtooth', 'noise']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const COORD_KEY_RE = /^(\d{1,3}),(\d{1,2})$/;
@@ -454,6 +456,108 @@ export class ProjectStore {
     if (t !== TILES.MOVING_PLATFORM) delete room.contraptions.platforms[key];
     if (t !== TILES.SIGN) delete room.contraptions.signs[key];
     if (t !== TILES.WARP_DOOR) delete room.contraptions.warps[key];
+  }
+
+  /**
+   * Resizes the active room cleanly with Undo support.
+   * - verticalAnchor: 'bottom' adds/removes rows at the TOP (preserving ground floor & shifting contraption rows);
+   *                   'top' adds/removes rows at the BOTTOM (great for digging underground caves!).
+   * - extendFloor: when growing wider, optionally carries rightmost bottom terrain rows forward.
+   */
+  resizeActiveRoom(targetCols, targetRows, { verticalAnchor = 'bottom', extendFloor = false } = {}) {
+    const room = this.getActiveRoom();
+    if (!room) return { ok: false, error: 'No active room.' };
+
+    const newCols = Math.round(clampNum(targetCols, MIN_COLS, MAX_COLS, room.cols));
+    const newRows = Math.round(clampNum(targetRows, MIN_ROWS, MAX_ROWS, room.rows));
+    const oldCols = room.cols;
+    const oldRows = room.rows;
+
+    if (newCols === oldCols && newRows === oldRows) {
+      return { ok: false, unchanged: true };
+    }
+
+    this.pushHistory();
+
+    const rowOffset = verticalAnchor === 'bottom' ? newRows - oldRows : 0;
+    const newGrid = Array.from({ length: newRows }, () => Array(newCols).fill(TILES.EMPTY));
+
+    let hasSpawn = false;
+    for (let oldR = 0; oldR < oldRows; oldR++) {
+      const nr = oldR + rowOffset;
+      if (nr < 0 || nr >= newRows) continue;
+      for (let c = 0; c < Math.min(oldCols, newCols); c++) {
+        const t = room.grid[oldR][c];
+        newGrid[nr][c] = t;
+        if (t === TILES.SPAWN) hasSpawn = true;
+      }
+    }
+
+    // When extending width with extendFloor, continue bottom solid terrain rows from the old right edge
+    if (extendFloor && newCols > oldCols && oldCols > 0) {
+      const floorTerrain = new Set([TILES.GRASS, TILES.DIRT, TILES.STONE, TILES.BRICK, TILES.ICE]);
+      const startFloorR = Math.max(0, newRows - 4);
+      for (let nr = startFloorR; nr < newRows; nr++) {
+        const edgeTile = newGrid[nr][oldCols - 1];
+        if (floorTerrain.has(edgeTile)) {
+          for (let c = oldCols; c < newCols; c++) {
+            newGrid[nr][c] = edgeTile;
+          }
+        }
+      }
+    }
+
+    // Guarantee a Hero Spawn exists if shrinking clipped it out
+    if (!hasSpawn) {
+      const spawnR = Math.max(1, newRows - 4);
+      const spawnC = Math.min(2, newCols - 1);
+      newGrid[spawnR][spawnC] = TILES.SPAWN;
+    }
+
+    // Remap contraption coordinates & drop any clipped out of bounds
+    const oldCt = room.contraptions || createEmptyContraptions();
+    const newCt = createEmptyContraptions();
+    const remapCoord = (key) => {
+      const m = COORD_KEY_RE.exec(key);
+      if (!m) return null;
+      const c = Number(m[1]);
+      const nr = Number(m[2]) + rowOffset;
+      if (c < 0 || c >= newCols || nr < 0 || nr >= newRows) return null;
+      return `${c},${nr}`;
+    };
+
+    for (const w of oldCt.wires || []) {
+      const from = remapCoord(w.from);
+      const to = remapCoord(w.to);
+      if (from && to && from !== to) {
+        newCt.wires.push({ from, to });
+      }
+    }
+    for (const [k, cfg] of Object.entries(oldCt.platforms || {})) {
+      const nk = remapCoord(k);
+      if (!nk) continue;
+      newCt.platforms[nk] = {
+        endC: Math.max(0, Math.min(newCols - 2, cfg.endC)),
+        endR: Math.max(0, Math.min(newRows - 1, cfg.endR + rowOffset)),
+        speed: cfg.speed || 48,
+      };
+    }
+    for (const [k, txt] of Object.entries(oldCt.signs || {})) {
+      const nk = remapCoord(k);
+      if (nk && txt) newCt.signs[nk] = txt;
+    }
+    for (const [k, warp] of Object.entries(oldCt.warps || {})) {
+      const nk = remapCoord(k);
+      if (nk) newCt.warps[nk] = { targetRoom: warp.targetRoom || 0 };
+    }
+
+    room.cols = newCols;
+    room.rows = newRows;
+    room.grid = newGrid;
+    room.contraptions = newCt;
+    syncActiveRoomMirrors(this.project);
+    this.notify('room-resize');
+    return { ok: true, cols: newCols, rows: newRows, rowOffset };
   }
 
   // ===================== Multi-Slot Library Operations =====================
