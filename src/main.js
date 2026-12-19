@@ -1,4 +1,6 @@
 import {
+  DEFAULT_ENEMY_CONFIG,
+  MAX_ROOMS,
   TILE_CATALOG,
   TILE_BY_ID,
   SPRITE_GROUPS,
@@ -6,16 +8,19 @@ import {
   PHYSICS_PRESETS,
 } from './constants.js';
 import { SpriteRenderer } from './defaultSprites.js';
-import { buildBlankLevel } from './defaultLevels.js';
+import { createBlankRoom } from './defaultLevels.js';
 import { RetroAudio, createDefaultSounds } from './audio.js';
-import { ProjectStore } from './project.js';
+import {
+  ProjectStore,
+  createDefaultEnemyConfig,
+  sanitizePlainText,
+} from './project.js';
 import { PlatformerEngine } from './engine.js';
 import { LevelEditor } from './levelEditor.js';
 import { PixelEditor } from './pixelEditor.js';
 import { GamesModal } from './gamesModal.js';
 import { TouchGamepad, triggerHaptic } from './touchControls.js';
 import {
-  SHARE_HASH_PREFIX,
   encodeSharedGame,
   decodeSharedHash,
 } from './shareCodec.js';
@@ -40,6 +45,12 @@ let touchPadEnabled = isMobileViewport() || ('ontouchstart' in window && navigat
 let pickupToastTimer = null;
 let statusToastTimer = null;
 
+// Phase 2 UI state
+let inspectedContraption = null;
+let pendingDeleteRoom = false;
+let pendingDeleteRoomTimer = null;
+let renamingRoomIndex = null;
+
 // Memory-only Read-Only Shared Sandbox state (never writes to localStorage automatically)
 let sharedPreviewProject = null;
 let sharedSpriteRenderer = null;
@@ -63,6 +74,9 @@ const mainCtx = mainCanvas.getContext('2d');
 const stageContainer = document.getElementById('stage-container');
 const levelSidebar = document.getElementById('level-sidebar');
 const editorSubbar = document.getElementById('editor-subbar');
+const contraptionBar = document.getElementById('contraption-bar');
+const worldStrip = document.getElementById('world-strip');
+const worldRoomTabs = document.getElementById('world-room-tabs');
 const playSubbar = document.getElementById('play-subbar');
 const playBtn = document.getElementById('btn-play-toggle');
 const playBtnIcon = document.getElementById('play-btn-icon');
@@ -154,6 +168,12 @@ const levelEditor = new LevelEditor({
   onZoomChange(z) {
     updateZoomReadout(z);
   },
+  onInspectContraption(item) {
+    syncContraptionBar(item);
+  },
+  onToast(msg) {
+    showStatusToast(msg);
+  },
 });
 
 // Pixel Art Editor
@@ -165,6 +185,7 @@ const pixelEditor = new PixelEditor({
   onSpriteUpdated(changedKey) {
     refreshTilePaletteThumbnails(changedKey);
     refreshSpriteListThumbnails(changedKey);
+    refreshEnemyDesignerIcons(changedKey);
   },
   onToolChange(tool) {
     updateArtToolUI(tool);
@@ -353,11 +374,14 @@ function startPlay({ pauseForTapStart = false } = {}) {
 
   playOverlay.classList.add('hidden');
   pickupToast.classList.add('hidden');
+  levelEditor.clearLinkSelection();
+  contraptionBar.classList.add('hidden');
+  worldStrip.classList.add('hidden');
   levelSidebar.classList.add('collapsed');
   editorSubbar.classList.add('hidden');
   playSubbar.classList.remove('hidden');
   mainCanvas.classList.add('playing-cursor');
-  mainCanvas.classList.remove('pan-cursor');
+  mainCanvas.classList.remove('pan-cursor', 'link-cursor');
 
   playBtn.classList.add('playing');
   playBtnIcon.textContent = sharedPreviewProject ? '✕' : '✎';
@@ -375,7 +399,7 @@ function startPlay({ pauseForTapStart = false } = {}) {
   syncTopbarPlayDisabledState();
   syncTouchPadVisibility();
   engine.spriteRenderer = sharedPreviewProject ? sharedSpriteRenderer : spriteRenderer;
-  engine.start(sharedPreviewProject || store.project);
+  engine.start(sharedPreviewProject || store.project, sharedPreviewProject ? 0 : null);
   resizeMainCanvas();
 }
 
@@ -397,6 +421,7 @@ function stopPlay() {
   pickupToast.classList.add('hidden');
   levelSidebar.classList.remove('collapsed');
   editorSubbar.classList.remove('hidden');
+  worldStrip.classList.remove('hidden');
   playSubbar.classList.add('hidden');
   mainCanvas.classList.remove('playing-cursor');
   levelEditor.updateCursor();
@@ -455,7 +480,11 @@ async function openShareModal(slotId = null) {
     urlInput.value = fullUrl;
     copyBtn.disabled = false;
 
-    const parts = [`${fullUrl.length.toLocaleString()} chars`];
+    const parts = [];
+    if (stats.roomCount > 1) {
+      parts.push(`${stats.roomCount} rooms`);
+    }
+    parts.push(`${fullUrl.length.toLocaleString()} chars`);
     if (stats.customSpriteCount > 0) {
       parts.push(`${stats.customSpriteCount} custom sprite${stats.customSpriteCount === 1 ? '' : 's'}`);
     } else {
@@ -531,6 +560,7 @@ function exitSharedPreview({ silent = false } = {}) {
   pickupToast.classList.add('hidden');
   levelSidebar.classList.remove('collapsed');
   editorSubbar.classList.remove('hidden');
+  worldStrip.classList.remove('hidden');
   playSubbar.classList.add('hidden');
   mainCanvas.classList.remove('playing-cursor');
   levelEditor.updateCursor();
@@ -611,7 +641,12 @@ function buildTilePalette() {
       btn.addEventListener('click', () => {
         levelEditor.setSelectedTile(item.id);
         updateSelectedTileUI(item.id);
-        if (levelEditor.tool === 'erase' || levelEditor.tool === 'pan' || levelEditor.tool === 'pick') {
+        if (
+          levelEditor.tool === 'erase' ||
+          levelEditor.tool === 'pan' ||
+          levelEditor.tool === 'pick' ||
+          levelEditor.tool === 'link'
+        ) {
           levelEditor.setTool('paint');
           updateToolUI('paint');
         }
@@ -867,6 +902,375 @@ function syncFeelLabUI() {
   document.querySelectorAll('.preset-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.presetId === matchedId);
   });
+  syncEnemyDesignerUI();
+}
+
+// ===================== Phase 2: Enemy & Boss Designer =====================
+const enemyDesignerCanvases = new Map(); // enemyKey -> { canvas, spriteKey }
+const enemyDesignerRefs = new Map(); // enemyKey -> { hpSlider, hpVal, spdSlider, spdVal, stompBtn, blastBtn }
+
+const ENEMY_ROLE_HINTS = {
+  walker: 'Patrols & bounces off walls',
+  edge: 'Patrols ledges without falling',
+  hopper: 'Leaps toward the hero',
+  flyer: 'Hovers in wave patterns',
+  chaser: 'Swoops in when hero gets close',
+  turret: 'Fires plasma bolts on a timer',
+  boss: 'Giant 2× arena boss with Health Bar',
+};
+
+function buildEnemyDesigner() {
+  const container = document.getElementById('enemy-designer-list');
+  if (!container) return;
+  container.textContent = '';
+  enemyDesignerCanvases.clear();
+  enemyDesignerRefs.clear();
+
+  for (const [key, def] of Object.entries(DEFAULT_ENEMY_CONFIG)) {
+    const cfg = store.project.enemyConfig[key] || { ...def };
+    const isBoss = key === 'boss';
+    const isTurret = key === 'turret';
+
+    const card = document.createElement('div');
+    card.className = 'enemy-card' + (isBoss ? ' boss-card' : '');
+
+    // Header: Sprite icon + title + hint
+    const head = document.createElement('div');
+    head.className = 'enemy-card-head';
+
+    const icon = document.createElement('canvas');
+    icon.width = 16;
+    icon.height = 16;
+    icon.className = 'enemy-card-icon';
+    enemyDesignerCanvases.set(key, { canvas: icon, spriteKey: def.sprite });
+    head.appendChild(icon);
+
+    const headText = document.createElement('div');
+    const titleEl = document.createElement('div');
+    titleEl.className = 'enemy-card-title';
+    titleEl.textContent = def.label;
+    const subEl = document.createElement('div');
+    subEl.className = 'enemy-card-sub';
+    subEl.textContent = ENEMY_ROLE_HINTS[key] || '';
+    headText.appendChild(titleEl);
+    headText.appendChild(subEl);
+    head.appendChild(headText);
+    card.appendChild(head);
+
+    // HP Slider
+    const hpRow = document.createElement('label');
+    hpRow.className = 'slider-row';
+    const hpMeta = document.createElement('div');
+    hpMeta.className = 'slider-meta';
+    const hpLabel = document.createElement('span');
+    hpLabel.textContent = 'Health (HP)';
+    const hpVal = document.createElement('span');
+    hpVal.className = 'mono-readout';
+    hpVal.textContent = `${cfg.hp} HP`;
+    hpMeta.appendChild(hpLabel);
+    hpMeta.appendChild(hpVal);
+
+    const hpSlider = document.createElement('input');
+    hpSlider.type = 'range';
+    hpSlider.min = '1';
+    hpSlider.max = isBoss ? '15' : '8';
+    hpSlider.step = '1';
+    hpSlider.value = String(cfg.hp);
+
+    let hpPushed = false;
+    hpSlider.addEventListener('input', () => {
+      const cur = store.project.enemyConfig[key];
+      const next = Number(hpSlider.value);
+      if (!cur || cur.hp === next) return;
+      if (!hpPushed) {
+        store.pushHistory();
+        hpPushed = true;
+      }
+      cur.hp = next;
+      hpVal.textContent = `${next} HP`;
+      store.saveAutosave();
+      syncTopbarPlayDisabledState();
+    });
+    hpSlider.addEventListener('change', () => {
+      if (hpPushed) {
+        hpPushed = false;
+        store.notify('enemy-config');
+      }
+    });
+    hpRow.appendChild(hpMeta);
+    hpRow.appendChild(hpSlider);
+    card.appendChild(hpRow);
+
+    // Speed Slider
+    const spdRow = document.createElement('label');
+    spdRow.className = 'slider-row';
+    const spdMeta = document.createElement('div');
+    spdMeta.className = 'slider-meta';
+    const spdLabel = document.createElement('span');
+    spdLabel.textContent = isTurret ? 'Speed (Fixed)' : 'Move Speed';
+    const spdVal = document.createElement('span');
+    spdVal.className = 'mono-readout';
+    spdVal.textContent = isTurret ? 'Turret' : String(cfg.speed);
+    spdMeta.appendChild(spdLabel);
+    spdMeta.appendChild(spdVal);
+
+    const spdSlider = document.createElement('input');
+    spdSlider.type = 'range';
+    spdSlider.min = isTurret ? '0' : '16';
+    spdSlider.max = '140';
+    spdSlider.step = '4';
+    spdSlider.value = String(cfg.speed);
+    if (isTurret) spdSlider.disabled = true;
+
+    let spdPushed = false;
+    spdSlider.addEventListener('input', () => {
+      if (isTurret) return;
+      const cur = store.project.enemyConfig[key];
+      const next = Number(spdSlider.value);
+      if (!cur || cur.speed === next) return;
+      if (!spdPushed) {
+        store.pushHistory();
+        spdPushed = true;
+      }
+      cur.speed = next;
+      spdVal.textContent = String(next);
+      store.saveAutosave();
+      syncTopbarPlayDisabledState();
+    });
+    spdSlider.addEventListener('change', () => {
+      if (spdPushed) {
+        spdPushed = false;
+        store.notify('enemy-config');
+      }
+    });
+    spdRow.appendChild(spdMeta);
+    spdRow.appendChild(spdSlider);
+    card.appendChild(spdRow);
+
+    // Vulnerability Toggles
+    const togglesRow = document.createElement('div');
+    togglesRow.className = 'enemy-card-toggles';
+
+    const stompBtn = document.createElement('button');
+    stompBtn.type = 'button';
+    stompBtn.className = 'enemy-chip-toggle' + (cfg.stompable ? ' active' : '');
+    stompBtn.setAttribute('aria-pressed', String(!!cfg.stompable));
+    stompBtn.textContent = cfg.stompable ? '✓ Stompable' : '✕ Armored Top';
+    stompBtn.addEventListener('click', () => {
+      const cur = store.project.enemyConfig[key];
+      if (!cur) return;
+      store.pushHistory();
+      cur.stompable = !cur.stompable;
+      store.notify('enemy-config');
+      syncEnemyDesignerUI();
+    });
+
+    const blastBtn = document.createElement('button');
+    blastBtn.type = 'button';
+    blastBtn.className = 'enemy-chip-toggle' + (cfg.blastable ? ' active' : '');
+    blastBtn.setAttribute('aria-pressed', String(!!cfg.blastable));
+    blastBtn.textContent = cfg.blastable ? '✓ Blastable' : '✕ Blast-Proof';
+    blastBtn.addEventListener('click', () => {
+      const cur = store.project.enemyConfig[key];
+      if (!cur) return;
+      store.pushHistory();
+      cur.blastable = !cur.blastable;
+      store.notify('enemy-config');
+      syncEnemyDesignerUI();
+    });
+
+    togglesRow.appendChild(stompBtn);
+    togglesRow.appendChild(blastBtn);
+    card.appendChild(togglesRow);
+
+    enemyDesignerRefs.set(key, { hpSlider, hpVal, spdSlider, spdVal, stompBtn, blastBtn, isTurret });
+    container.appendChild(card);
+  }
+
+  refreshEnemyDesignerIcons();
+  syncEnemyDesignerUI();
+}
+
+function refreshEnemyDesignerIcons(onlySpriteKey = null) {
+  for (const { canvas, spriteKey } of enemyDesignerCanvases.values()) {
+    if (onlySpriteKey && spriteKey !== onlySpriteKey) continue;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 16, 16);
+    const spr = spriteRenderer.getCanvas(spriteKey);
+    if (spr) ctx.drawImage(spr, 0, 0);
+  }
+}
+
+function syncEnemyDesignerUI() {
+  const all = store.project.enemyConfig || {};
+  for (const [key, refs] of enemyDesignerRefs.entries()) {
+    const cfg = all[key] || DEFAULT_ENEMY_CONFIG[key];
+    if (!cfg) continue;
+    refs.hpSlider.value = String(cfg.hp);
+    refs.hpVal.textContent = `${cfg.hp} HP`;
+    refs.spdSlider.value = String(cfg.speed);
+    refs.spdVal.textContent = refs.isTurret ? 'Turret' : String(cfg.speed);
+    refs.stompBtn.classList.toggle('active', !!cfg.stompable);
+    refs.stompBtn.setAttribute('aria-pressed', String(!!cfg.stompable));
+    refs.stompBtn.textContent = cfg.stompable ? '✓ Stompable' : '✕ Armored Top';
+    refs.blastBtn.classList.toggle('active', !!cfg.blastable);
+    refs.blastBtn.setAttribute('aria-pressed', String(!!cfg.blastable));
+    refs.blastBtn.textContent = cfg.blastable ? '✓ Blastable' : '✕ Blast-Proof';
+  }
+}
+
+// ===================== Phase 2: Contraption Inspector Bar =====================
+function syncContraptionBar(item) {
+  inspectedContraption = item;
+  if (!item || isPlaying) {
+    contraptionBar.classList.add('hidden');
+    requestAnimationFrame(resizeMainCanvas);
+    return;
+  }
+
+  const room = store.getActiveRoom();
+  const contraptions = room.contraptions;
+  const badge = document.getElementById('contraption-badge');
+  const hint = document.getElementById('contraption-hint');
+
+  const signGroup = document.getElementById('inspect-sign-group');
+  const warpGroup = document.getElementById('inspect-warp-group');
+  const platGroup = document.getElementById('inspect-platform-group');
+  const switchGroup = document.getElementById('inspect-switch-group');
+
+  signGroup.classList.add('hidden');
+  warpGroup.classList.add('hidden');
+  platGroup.classList.add('hidden');
+  switchGroup.classList.add('hidden');
+
+  if (item.type === 'sign') {
+    badge.textContent = 'SIGNPOST';
+    hint.textContent = `At (${item.c}, ${item.r})`;
+    const inp = document.getElementById('inspect-sign-input');
+    inp.value = contraptions.signs[item.key] || '';
+    signGroup.classList.remove('hidden');
+    requestAnimationFrame(() => inp.focus());
+  } else if (item.type === 'warp') {
+    badge.textContent = 'WARP DOOR';
+    hint.textContent = `At (${item.c}, ${item.r})`;
+    const sel = document.getElementById('inspect-warp-room');
+    sel.textContent = '';
+    store.project.rooms.forEach((rm, idx) => {
+      const opt = document.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = `${idx + 1}. ${rm.name}`;
+      sel.appendChild(opt);
+    });
+    const curTarget = contraptions.warps[item.key]?.targetRoom ?? 0;
+    sel.value = String(Math.max(0, Math.min(store.project.rooms.length - 1, curTarget)));
+    warpGroup.classList.remove('hidden');
+  } else if (item.type === 'platform') {
+    const cfg = contraptions.platforms[item.key] || { endC: item.c + 4, endR: item.r, speed: 48 };
+    badge.textContent = 'MOVING PLATFORM';
+    hint.textContent = `Tap any tile on the map to set endpoint (currently ${cfg.endC}, ${cfg.endR})`;
+    const slider = document.getElementById('inspect-plat-speed');
+    const valEl = document.getElementById('inspect-plat-speed-val');
+    slider.value = String(cfg.speed);
+    valEl.textContent = String(cfg.speed);
+    platGroup.classList.remove('hidden');
+  } else if (item.type === 'switch') {
+    const wireCount = (contraptions.wires || []).filter((w) => w.from === item.key).length;
+    badge.textContent = 'FLOOR SWITCH';
+    hint.textContent = 'Tap any Blast Gate or Moving Platform on the map to wire/unwire it';
+    document.getElementById('inspect-switch-count').textContent =
+      `${wireCount} wire${wireCount === 1 ? '' : 's'}`;
+    document.getElementById('btn-inspect-clear-wires').disabled = wireCount === 0;
+    switchGroup.classList.remove('hidden');
+  }
+
+  contraptionBar.classList.remove('hidden');
+  requestAnimationFrame(resizeMainCanvas);
+}
+
+// ===================== Phase 2: Multi-Room World Strip =====================
+function renderWorldStrip() {
+  if (!worldRoomTabs) return;
+  const rooms = store.project.rooms || [];
+  const activeIdx = store.project.activeRoomIndex || 0;
+  worldRoomTabs.textContent = '';
+
+  rooms.forEach((rm, idx) => {
+    if (renamingRoomIndex === idx) {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'room-rename-input';
+      inp.maxLength = 24;
+      inp.value = rm.name;
+      inp.setAttribute('aria-label', 'Rename room');
+
+      let done = false;
+      const commit = () => {
+        if (done) return;
+        done = true;
+        renamingRoomIndex = null;
+        store.renameRoom(idx, inp.value);
+        renderWorldStrip();
+      };
+      const cancel = () => {
+        if (done) return;
+        done = true;
+        renamingRoomIndex = null;
+        renderWorldStrip();
+      };
+
+      inp.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') commit();
+        else if (e.key === 'Escape') cancel();
+      });
+      inp.addEventListener('blur', commit);
+      worldRoomTabs.appendChild(inp);
+      requestAnimationFrame(() => {
+        inp.focus();
+        inp.select();
+      });
+      return;
+    }
+
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'room-tab' + (idx === activeIdx ? ' active' : '');
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(idx === activeIdx));
+    tab.title = `Switch to ${rm.name}`;
+
+    const dot = document.createElement('span');
+    dot.className = 'room-tab-dot';
+    const themeInfo = WORLD_THEMES[rm.theme] || WORLD_THEMES.overworld;
+    dot.style.background = themeInfo.swatch;
+
+    const label = document.createElement('span');
+    label.textContent = rm.name;
+
+    tab.appendChild(dot);
+    tab.appendChild(label);
+
+    tab.addEventListener('click', () => {
+      pendingDeleteRoom = false;
+      clearTimeout(pendingDeleteRoomTimer);
+      if (idx !== store.project.activeRoomIndex) {
+        store.switchRoom(idx);
+      }
+    });
+    worldRoomTabs.appendChild(tab);
+  });
+
+  const addBtn = document.getElementById('btn-room-add');
+  const dupBtn = document.getElementById('btn-room-dup');
+  const delBtn = document.getElementById('btn-room-delete');
+  if (addBtn) addBtn.disabled = rooms.length >= MAX_ROOMS;
+  if (dupBtn) dupBtn.disabled = rooms.length >= MAX_ROOMS;
+  if (delBtn) {
+    delBtn.disabled = rooms.length <= 1;
+    delBtn.classList.toggle('danger-confirm', pendingDeleteRoom);
+    delBtn.textContent = pendingDeleteRoom ? 'Sure?' : '✕';
+    delBtn.title = pendingDeleteRoom ? 'Click again to delete this room' : 'Delete active room';
+  }
 }
 
 // ===================== 8-Bit Sound Lab =====================
@@ -1037,12 +1441,26 @@ function bindControls() {
       spriteRenderer.rebuildAll(store.project.sprites);
       refreshTilePaletteThumbnails();
       refreshSpriteListThumbnails();
+      refreshEnemyDesignerIcons();
       syncThemeUI();
       syncFeelLabUI();
+      renderWorldStrip();
+      levelEditor.clearLinkSelection();
       pixelEditor.render();
       if (activeTab === 'sound') renderSoundCards();
     } else if (reason === 'title') {
       titleInput.value = store.project.title;
+    } else if (reason === 'room-switch') {
+      syncThemeUI();
+      renderWorldStrip();
+      levelEditor.clearLinkSelection();
+      engine.clearGhostTrail();
+      levelEditor.camX = 0;
+      levelEditor.camY = 0;
+    } else if (reason === 'room-meta' || reason === 'theme') {
+      renderWorldStrip();
+    } else if (reason === 'enemy-config') {
+      syncEnemyDesignerUI();
     }
     if (reason === 'import' || reason === 'template' || reason === 'switch') {
       engine.clearGhostTrail();
@@ -1115,7 +1533,7 @@ function bindControls() {
   document.getElementById('btn-play-touch-toggle').addEventListener('click', toggleTouch);
   syncTouchPadVisibility();
 
-  // Starter templates & reset floor
+  // Starter templates & reset active room floor
   document.getElementById('btn-load-template').addEventListener('click', () => {
     const tplId = document.getElementById('template-select').value;
     store.loadTemplate(tplId);
@@ -1123,12 +1541,149 @@ function bindControls() {
   });
   document.getElementById('btn-clear-level').addEventListener('click', () => {
     store.pushHistory();
-    const blank = buildBlankLevel();
-    store.project.grid = blank.grid;
-    store.project.cols = blank.cols;
-    store.project.rows = blank.rows;
-    store.notify('template');
-    showStatusToast('Reset level to clean floor (Ctrl+Z to undo)');
+    const room = store.getActiveRoom();
+    const blankRoom = createBlankRoom(room.name, room.theme);
+    room.grid = blankRoom.grid;
+    room.cols = blankRoom.cols;
+    room.rows = blankRoom.rows;
+    room.contraptions = blankRoom.contraptions;
+    store.notify('room-switch');
+    showStatusToast(`Reset "${room.name}" to clean floor (Ctrl+Z to undo)`);
+  });
+
+  // Phase 2: Contraption Inspector controls
+  const signInput = document.getElementById('inspect-sign-input');
+  const saveSignMessage = () => {
+    if (!inspectedContraption || inspectedContraption.type !== 'sign') return;
+    const room = store.getActiveRoom();
+    const cleaned = sanitizePlainText(signInput.value, 80, '');
+    if ((room.contraptions.signs[inspectedContraption.key] || '') === cleaned) return;
+    store.pushHistory();
+    if (cleaned) {
+      room.contraptions.signs[inspectedContraption.key] = cleaned;
+    } else {
+      delete room.contraptions.signs[inspectedContraption.key];
+    }
+    store.notify('level-edit');
+    showStatusToast(cleaned ? 'Saved sign message!' : 'Cleared sign text');
+  };
+  document.getElementById('btn-inspect-sign-save').addEventListener('click', saveSignMessage);
+  signInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      saveSignMessage();
+      levelEditor.clearLinkSelection();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      levelEditor.clearLinkSelection();
+    }
+  });
+
+  document.getElementById('inspect-warp-room').addEventListener('change', (e) => {
+    if (!inspectedContraption || inspectedContraption.type !== 'warp') return;
+    const room = store.getActiveRoom();
+    const targetRoom = Math.max(0, Math.min(store.project.rooms.length - 1, Number(e.target.value) || 0));
+    store.pushHistory();
+    room.contraptions.warps[inspectedContraption.key] = { targetRoom };
+    store.notify('level-edit');
+    const destName = store.project.rooms[targetRoom]?.name || `Room ${targetRoom + 1}`;
+    showStatusToast(`Warp Door linked to "${destName}"!`);
+  });
+
+  const platSpeedSlider = document.getElementById('inspect-plat-speed');
+  const platSpeedVal = document.getElementById('inspect-plat-speed-val');
+  let platSpeedPushed = false;
+  platSpeedSlider.addEventListener('input', () => {
+    if (!inspectedContraption || inspectedContraption.type !== 'platform') return;
+    const room = store.getActiveRoom();
+    const cfg = room.contraptions.platforms[inspectedContraption.key];
+    if (!cfg) return;
+    const next = Number(platSpeedSlider.value);
+    if (cfg.speed === next) return;
+    if (!platSpeedPushed) {
+      store.pushHistory();
+      platSpeedPushed = true;
+    }
+    cfg.speed = next;
+    platSpeedVal.textContent = String(next);
+    store.saveAutosave();
+    syncTopbarPlayDisabledState();
+  });
+  platSpeedSlider.addEventListener('change', () => {
+    if (platSpeedPushed) {
+      platSpeedPushed = false;
+      store.notify('level-edit');
+    }
+  });
+
+  document.getElementById('btn-inspect-clear-wires').addEventListener('click', () => {
+    if (!inspectedContraption || inspectedContraption.type !== 'switch') return;
+    const room = store.getActiveRoom();
+    const before = room.contraptions.wires.length;
+    if (before === 0) return;
+    store.pushHistory();
+    room.contraptions.wires = room.contraptions.wires.filter((w) => w.from !== inspectedContraption.key);
+    store.notify('level-edit');
+    syncContraptionBar(inspectedContraption);
+    showStatusToast('Cleared wires from switch');
+  });
+
+  document.getElementById('btn-inspect-close').addEventListener('click', () => {
+    levelEditor.clearLinkSelection();
+  });
+
+  // Phase 2: Multi-Room World Strip controls
+  document.getElementById('btn-room-add').addEventListener('click', () => {
+    pendingDeleteRoom = false;
+    const res = store.addRoom();
+    if (!res.ok) {
+      showStatusToast(res.error);
+      return;
+    }
+    showStatusToast(`Added "${res.room.name}" — place a Warp Door to link rooms!`);
+  });
+
+  document.getElementById('btn-room-dup').addEventListener('click', () => {
+    pendingDeleteRoom = false;
+    const res = store.duplicateRoom(store.project.activeRoomIndex);
+    if (!res.ok) {
+      showStatusToast(res.error);
+      return;
+    }
+    showStatusToast(`Duplicated room as "${res.room.name}"!`);
+  });
+
+  document.getElementById('btn-room-rename').addEventListener('click', () => {
+    pendingDeleteRoom = false;
+    renamingRoomIndex = store.project.activeRoomIndex;
+    renderWorldStrip();
+  });
+
+  document.getElementById('btn-room-delete').addEventListener('click', () => {
+    if (store.project.rooms.length <= 1) return;
+    if (pendingDeleteRoom) {
+      clearTimeout(pendingDeleteRoomTimer);
+      pendingDeleteRoom = false;
+      const oldName = store.getActiveRoom().name;
+      const res = store.deleteRoom(store.project.activeRoomIndex);
+      if (res.ok) showStatusToast(`Deleted room "${oldName}" (Ctrl+Z to undo)`);
+    } else {
+      pendingDeleteRoom = true;
+      clearTimeout(pendingDeleteRoomTimer);
+      pendingDeleteRoomTimer = setTimeout(() => {
+        pendingDeleteRoom = false;
+        renderWorldStrip();
+      }, 3000);
+      renderWorldStrip();
+    }
+  });
+
+  // Phase 2: Enemy Designer reset
+  document.getElementById('btn-reset-enemies').addEventListener('click', () => {
+    store.pushHistory();
+    store.project.enemyConfig = createDefaultEnemyConfig();
+    store.notify('enemy-config');
+    showStatusToast('Reset all enemy & boss stats to defaults');
   });
 
   // Pixel Art tools
@@ -1346,7 +1901,10 @@ window.addEventListener('keydown', (e) => {
 
   // Editor shortcuts
   if (activeTab === 'level') {
-    if (e.code === 'Space') {
+    if (e.code === 'Escape' && inspectedContraption) {
+      e.preventDefault();
+      levelEditor.clearLinkSelection();
+    } else if (e.code === 'Space') {
       e.preventDefault();
       levelEditor.setSpacePanning(true);
     } else if (e.code === 'KeyB') {
@@ -1361,6 +1919,9 @@ window.addEventListener('keydown', (e) => {
     } else if (e.code === 'KeyI') {
       levelEditor.setTool('pick');
       updateToolUI('pick');
+    } else if (e.code === 'KeyL') {
+      levelEditor.setTool('link');
+      updateToolUI('link');
     }
   } else if (activeTab === 'art') {
     if (e.code === 'KeyB') {
@@ -1434,6 +1995,8 @@ buildTilePalette();
 buildThemePicker();
 buildSpriteList();
 buildFeelLab();
+buildEnemyDesigner();
+renderWorldStrip();
 bindControls();
 window.addEventListener('hashchange', checkSharedHashOnUrl);
 checkSharedHashOnUrl();

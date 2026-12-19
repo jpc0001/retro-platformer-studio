@@ -99,3 +99,63 @@ test('deleting the last remaining game cleanly replaces it with a fresh Blank Ca
   assert.equal(store.getGameCount(), 1);
   assert.equal(store.project.title, 'My New Game');
 });
+
+test('Phase 2 multi-room CRUD, warp target remapping, and contraption cleanup work cleanly', async () => {
+  localStorage.clear();
+  const { TILES } = await import('../src/constants.js');
+  const store = new ProjectStore();
+  // Crateria Kingdom starts with 2 rooms
+  assert.equal(store.project.rooms.length, 2);
+
+  // Add Room 3 and rename it
+  const added = store.addRoom('3: Secret Vault');
+  assert.equal(added.ok, true);
+  assert.equal(store.project.rooms.length, 3);
+  assert.equal(store.project.activeRoomIndex, 2);
+  assert.equal(store.getActiveRoom().name, '3: Secret Vault');
+
+  // Wire a warp door in Room 1 -> Room 3 (index 2), then delete Room 2 (index 1)
+  store.switchRoom(0);
+  store.project.rooms[0].contraptions.warps['10,14'] = { targetRoom: 2 };
+  const dup = store.duplicateRoom(0);
+  assert.equal(dup.ok, true);
+  assert.equal(store.project.rooms.length, 4);
+
+  // Delete the duplicated room (index 1); warp to index 2 should shift cleanly to index 1
+  const del = store.deleteRoom(1);
+  assert.equal(del.ok, true);
+  assert.equal(store.project.rooms.length, 3);
+  assert.equal(store.project.rooms[0].contraptions.warps['10,14'].targetRoom, 1);
+
+  // cleanupContraptionsAt clears orphaned signs & wires when a tile is erased
+  store.switchRoom(0);
+  const r0 = store.getActiveRoom();
+  r0.grid[5][5] = TILES.SIGN;
+  r0.contraptions.signs['5,5'] = 'Hello!';
+  r0.grid[5][5] = TILES.EMPTY;
+  store.cleanupContraptionsAt(5, 5);
+  assert.equal(r0.contraptions.signs['5,5'], undefined);
+});
+
+test('hydrates legacy Phase 1 single-grid save JSON into a valid Phase 2 project', () => {
+  localStorage.clear();
+  const store = new ProjectStore();
+  const phase1Legacy = {
+    version: 1,
+    title: 'Old School Run',
+    theme: 'castle',
+    cols: 4,
+    rows: 2,
+    grid: [
+      [20, 0, 0, 21],
+      [1, 1, 1, 1],
+    ],
+  };
+  const hydrated = store.validateAndHydrate(phase1Legacy);
+  assert.ok(hydrated);
+  assert.equal(hydrated.title, 'Old School Run');
+  assert.equal(hydrated.rooms.length, 1);
+  assert.equal(hydrated.theme, 'castle');
+  assert.equal(hydrated.rooms[0].grid[0][0], 20);
+  assert.ok(hydrated.enemyConfig.boss.hp >= 1);
+});

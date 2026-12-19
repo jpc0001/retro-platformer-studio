@@ -50,8 +50,8 @@ export class PixelEditor {
       const hasOnion = Boolean(meta && meta.onionBase);
       onionBtn.disabled = !hasOnion;
       onionBtn.title = hasOnion
-        ? 'Show Hero Idle faintly behind this animation frame'
-        : 'Onion skin is available when editing Hero Run or Hero Jump';
+        ? 'Show previous Hero frame faintly behind this animation frame'
+        : 'Onion skin is available when editing Hero Run 1, Run 2, Jump, or Shoot';
     }
     this.render();
   }
@@ -78,7 +78,7 @@ export class PixelEditor {
   renderPaletteSwatches() {
     const container = document.getElementById('color-swatches');
     if (!container) return;
-    container.innerHTML = '';
+    container.textContent = '';
     const colors = COLOR_PALETTES[this.paletteName] || COLOR_PALETTES.nes;
     for (const hex of colors) {
       const btn = document.createElement('button');
@@ -380,7 +380,7 @@ export class PixelEditor {
     pctx.imageSmoothingEnabled = false;
 
     if (this.currentKey.startsWith('hero_')) {
-      const frames = ['hero_idle', 'hero_run', 'hero_idle', 'hero_jump'];
+      const frames = ['hero_idle', 'hero_run', 'hero_run2', 'hero_jump', 'hero_shoot'];
       const idx = Math.floor(time * 4) % frames.length;
       const spr = this.spriteRenderer.getCanvas(frames[idx]);
       if (spr) {
@@ -393,7 +393,7 @@ export class PixelEditor {
         pctx.drawImage(grass, 32, 80, 32, 32);
         pctx.drawImage(grass, 64, 80, 32, 32);
       }
-    } else if (['grass', 'dirt', 'brick', 'stone', 'cracked', 'ice'].includes(this.currentKey)) {
+    } else if (['grass', 'dirt', 'brick', 'stone', 'cracked', 'ice', 'crumble'].includes(this.currentKey)) {
       const spr = this.spriteRenderer.getCanvas(this.currentKey);
       if (spr) {
         pctx.drawImage(spr, 16, 16, 32, 32);

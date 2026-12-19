@@ -7,21 +7,22 @@ Once merged to `main` and GitHub Pages is set to **GitHub Actions** (Repo **Sett
 
 `https://jpc0001.github.io/retro-platformer-studio/`
 
-## What's in the Phase 1 Prototype
-- **Level & World Editor:** Scrolling `16×16` pixel tilemap with Paint, Box Fill, Erase, Eyedropper, Pan, Zoom, Undo/Redo, 4 retro background themes, 3 playable starter levels (*Crateria Kingdom*, *Metroid Cavern*, *Sky Castle Run*), and a Mario Maker–style **Jump Trail**.
-- **60 FPS Mario + Metroid Engine:** Variable jump height, coyote time, jump buffering, stompable enemies (4 AI types), `?` Mystery Blocks, **Arm Cannon Blaster**, **Cracked Breakable Blocks**, **Power-Up Pedestals** (Arm Cannon, Space Jump Boots, Speed Dash Core), Springs, Checkpoints, Lava/Spikes, and an optional on-screen **Touch Pad** for Chromebook touchscreens.
-- **Live 16×16 Pixel Art Studio:** Repaint the Hero (`Idle`, `Run`, `Jump` with onion-skinning), Enemies, and Tiles using NES/SNES palettes, symmetry mirror, and flood fill—changes appear live in your level.
-- **Hero & Feel Lab:** Instant presets (*Mario × Metroid*, *Classic NES Mario*, *Super Metroid*, *Hyper Runner*) plus physics sliders and ability toggles.
-- **8-Bit Sound Lab:** Customizable procedural Web Audio API retro SFX (`Jump`, `Coin`, `Blaster`, `Block Break`, `Stomp`, `Spring`, `Power-Up`, `Hurt`, `Win`).
+## Features
+- **Multi-Room Level & World Editor:** Scrolling `16×16` pixel tilemap with Paint, Box Fill, Erase, Eyedropper, **Link (Visual Wiring)**, Pan, Zoom, Undo/Redo, 4 retro background themes, a bottom **World Strip** for up to **6 linked rooms per game** connected via **Warp Doors**, 3 playable starter templates (*Crateria Kingdom* 2-room Mario × Metroid adventure with Boss Chamber, *Metroid Cavern*, *Sky Castle Run*), and a Mario Maker–style **Jump Trail**.
+- **Mario & Metroid Contraptions + Visual Wiring:** Tap the **Link (`L`)** tool to wire **Floor Switches** to **Blast/Switch Gates** or **Moving Platforms**, set **Moving Platform** travel paths & speed, link **Warp Doors** between rooms, write custom messages on **Readable Signs**, and place **Gold Keys & Key Doors** and **Crumbling Blocks**.
+- **60 FPS Mario + Metroid Engine & Arena Bosses:** Variable jump height, coyote time, jump buffering, 7 enemy types (**Walker**, **Shell Patrol**, **Alien Hopper**, **Metroid Flyer**, **Swoop Chaser**, **Plasma Turret**, and giant `2×` multi-HP **Arena Boss** with Boss Health Bar), `?` Mystery Blocks, **Arm Cannon Blaster**, **Cracked Breakable Blocks**, **Power-Up Pedestals** (Arm Cannon, Space Jump Boots, Speed Dash Core), Springs, Checkpoints, Lava/Spikes, and an optional on-screen **Touch Pad**.
+- **Live 16×16 Pixel Art Studio:** Repaint 5 auto-animated Hero frames (`Idle`, `Run 1`, `Run 2`, `Jump`, `Shoot` with onion-skinning), all 7 Enemies/Bosses, Contraptions, and Tiles using NES/SNES palettes, symmetry mirror, and flood fill—changes appear live in your level.
+- **Hero Physics & Enemy Designer:** Instant console feel presets (*Mario × Metroid*, *Classic NES Mario*, *Super Metroid*, *Hyper Runner*), hero physics sliders, ability toggles, plus per-enemy **HP**, **Speed**, **Stompable**, and **Blastable** tuning.
+- **8-Bit Sound Lab:** Customizable procedural Web Audio API retro SFX (`Jump`, `Coin`, `Blaster`, `Block Break`, `Stomp`, `Spring`, `Switch / Door`, `Power-Up`, `Hurt`, `Win`).
 - **My Games Library (Multiple Save Slots & Cloning):** Store up to 40 games locally in your browser with live pixel-art preview thumbnails, one-click **Clone** (Scratch-style remixing), inline renaming, quick play, and non-destructive `.json` Export/Import.
-- **Safe Serverless Shareable Links:** Click **Share** to generate a compact `#play=v1.` link (delta-encoded & deflated in the browser, \$0 storage). Friends open shared links in a **read-only memory sandbox** (strict CSP, zip-bomb cap, prototype-pollution guard, enemy cap) that never touches their saved games unless they click **Save Copy to My Games**.
+- **Safe Serverless Shareable Links (`#play=v2.` & legacy `#play=v1.`):** Click **Share** to generate a compact multi-room share link (delta-encoded & deflated in the browser, \$0 storage). Friends open shared links in a **read-only memory sandbox** (strict CSP, zip-bomb cap, prototype-pollution guard, enemy cap) that never touches their saved games unless they click **Save Copy to My Games**.
 - **Mobile Handheld Player (Portrait Game Boy & Landscape GBA):** Opening a game or shared link on a phone switches into a dedicated handheld console—with an unobstructed top screen + docked tactile controller deck in portrait, full-bleed controls in landscape, continuous sliding multi-touch D-Pad, ability-aware `FIRE`/`DASH` buttons that pop in when unlocked, and a **Tap to Play** iOS audio-unlock screen.
 
 ## Playtest Controls
 | Action | Keyboard | Touchscreen |
 | :--- | :--- | :--- |
-| Move | `←` `→` or `A` `D` | On-screen `◀` `▶` |
-| Climb Ladder / Drop Ledge | `↑` `↓` or `W` `S` | On-screen `▲` `▼` |
+| Move | `←` `→` or `A` `D` | Sliding D-Pad `◀` `▶` |
+| Climb Ladder / Enter Warp / Drop Ledge | `↑` `↓` or `W` `S` | Sliding D-Pad `▲` `▼` |
 | Jump | `Space`, `Z`, `W`, or `↑` | On-screen `JUMP` |
 | Fire Arm Cannon | `X` or `J` | On-screen `FIRE` |
 | Air Dash | `Shift` or `K` | On-screen `DASH` |
@@ -35,10 +36,10 @@ No build step or dependencies required—serve the repo root with any static HTT
 python3 -m http.server 8080
 ```
 
-Run the codec & security unit tests (Node 22+):
+Run the codec, security, and multi-room store unit tests (Node 22+):
 
 ```bash
-node --test tests/shareCodec.test.mjs
+node --test tests/shareCodec.test.mjs tests/projectStore.test.mjs
 ```
 
 Then open `http://localhost:8080`.

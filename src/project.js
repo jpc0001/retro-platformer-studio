@@ -1,4 +1,6 @@
 import {
+  DEFAULT_ENEMY_CONFIG,
+  MAX_ROOMS,
   PHYSICS_PRESETS,
   TILE_SIZE,
   TILES,
@@ -6,7 +8,11 @@ import {
   WORLD_THEMES,
 } from './constants.js';
 import { createDefaultSprites } from './defaultSprites.js';
-import { getTemplateLevel } from './defaultLevels.js';
+import {
+  createBlankRoom,
+  createEmptyContraptions,
+  getTemplateLevel,
+} from './defaultLevels.js';
 import { createDefaultSounds } from './audio.js';
 
 const LEGACY_STORAGE_KEY = 'retro_platformer_studio_v1';
@@ -18,6 +24,8 @@ const MAX_COLS = 256;
 const MAX_ROWS = 64;
 const VALID_WAVES = new Set(['square', 'triangle', 'sawtooth', 'noise']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const COORD_KEY_RE = /^(\d{1,3}),(\d{1,2})$/;
+const UNSAFE_TEXT_RE = /[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
 
 function clone(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -27,10 +35,33 @@ function generateSlotId() {
   return `game_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function generateRoomId() {
+  return `room_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
 function clampNum(val, min, max, fallback) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
+}
+
+export function sanitizePlainText(raw, maxLen = 32, fallback = '') {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw.replace(UNSAFE_TEXT_RE, '').trim().slice(0, maxLen);
+  return cleaned || fallback;
+}
+
+export function createDefaultEnemyConfig() {
+  const out = {};
+  for (const [k, def] of Object.entries(DEFAULT_ENEMY_CONFIG)) {
+    out[k] = {
+      speed: def.speed,
+      hp: def.hp,
+      stompable: def.stompable,
+      blastable: def.blastable,
+    };
+  }
+  return out;
 }
 
 function sanitizeSpriteGrid(raw, fallback) {
@@ -59,6 +90,118 @@ function sanitizeSpriteGrid(raw, fallback) {
   return out;
 }
 
+function sanitizeContraptions(raw, cols, rows, roomCount) {
+  const clean = createEmptyContraptions();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+
+  const isCoordValid = (key) => {
+    if (typeof key !== 'string') return false;
+    const m = COORD_KEY_RE.exec(key);
+    if (!m) return false;
+    const c = Number(m[1]);
+    const r = Number(m[2]);
+    return c >= 0 && c < cols && r >= 0 && r < rows;
+  };
+
+  if (Array.isArray(raw.wires)) {
+    const seen = new Set();
+    for (const w of raw.wires.slice(0, 120)) {
+      if (!w || typeof w !== 'object') continue;
+      if (!isCoordValid(w.from) || !isCoordValid(w.to) || w.from === w.to) continue;
+      const sig = `${w.from}->${w.to}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      clean.wires.push({ from: w.from, to: w.to });
+    }
+  }
+
+  if (raw.platforms && typeof raw.platforms === 'object' && !Array.isArray(raw.platforms)) {
+    for (const [k, cfg] of Object.entries(raw.platforms).slice(0, 60)) {
+      if (!isCoordValid(k) || !cfg || typeof cfg !== 'object') continue;
+      clean.platforms[k] = {
+        endC: Math.round(clampNum(cfg.endC, 0, cols - 1, 0)),
+        endR: Math.round(clampNum(cfg.endR, 0, rows - 1, 0)),
+        speed: Math.round(clampNum(cfg.speed, 16, 150, 48)),
+      };
+    }
+  }
+
+  if (raw.signs && typeof raw.signs === 'object' && !Array.isArray(raw.signs)) {
+    for (const [k, text] of Object.entries(raw.signs).slice(0, 40)) {
+      if (!isCoordValid(k)) continue;
+      const cleanText = sanitizePlainText(text, 80, '');
+      if (cleanText) clean.signs[k] = cleanText;
+    }
+  }
+
+  if (raw.warps && typeof raw.warps === 'object' && !Array.isArray(raw.warps)) {
+    for (const [k, cfg] of Object.entries(raw.warps).slice(0, 40)) {
+      if (!isCoordValid(k) || !cfg || typeof cfg !== 'object') continue;
+      const targetRoom = Math.round(clampNum(cfg.targetRoom, 0, Math.max(0, roomCount - 1), 0));
+      clean.warps[k] = { targetRoom };
+    }
+  }
+
+  return clean;
+}
+
+function sanitizeRoom(rawRoom, index, totalRooms) {
+  if (!rawRoom || typeof rawRoom !== 'object' || Array.isArray(rawRoom)) return null;
+  if (!Array.isArray(rawRoom.grid) || rawRoom.grid.length === 0 || rawRoom.grid.length > MAX_ROWS) {
+    return null;
+  }
+  if (!Array.isArray(rawRoom.grid[0]) || rawRoom.grid[0].length === 0 || rawRoom.grid[0].length > MAX_COLS) {
+    return null;
+  }
+
+  const rows = rawRoom.grid.length;
+  const cols = rawRoom.grid[0].length;
+  const cleanGrid = [];
+  let spawnSeen = false;
+
+  for (let r = 0; r < rows; r++) {
+    const srcRow = rawRoom.grid[r];
+    if (!Array.isArray(srcRow)) return null;
+    const row = [];
+    for (let c = 0; c < cols; c++) {
+      const val = srcRow[c];
+      let tile = typeof val === 'number' && VALID_TILE_IDS.has(val) ? val : TILES.EMPTY;
+      if (tile === TILES.SPAWN) {
+        if (spawnSeen) tile = TILES.EMPTY;
+        else spawnSeen = true;
+      }
+      row.push(tile);
+    }
+    cleanGrid.push(row);
+  }
+
+  const theme = typeof rawRoom.theme === 'string' && Object.hasOwn(WORLD_THEMES, rawRoom.theme)
+    ? rawRoom.theme
+    : 'overworld';
+
+  return {
+    id: typeof rawRoom.id === 'string' && rawRoom.id.trim() ? rawRoom.id.trim().slice(0, 32) : generateRoomId(),
+    name: sanitizePlainText(rawRoom.name, 24, `Room ${index + 1}`),
+    theme,
+    cols,
+    rows,
+    grid: cleanGrid,
+    contraptions: sanitizeContraptions(rawRoom.contraptions, cols, rows, totalRooms),
+  };
+}
+
+export function syncActiveRoomMirrors(project) {
+  if (!project || !Array.isArray(project.rooms) || project.rooms.length === 0) return;
+  const idx = Math.max(0, Math.min(project.rooms.length - 1, project.activeRoomIndex || 0));
+  project.activeRoomIndex = idx;
+  const room = project.rooms[idx];
+  project.theme = room.theme;
+  project.cols = room.cols;
+  project.rows = room.rows;
+  project.grid = room.grid;
+  project.contraptions = room.contraptions;
+}
+
 function makeCopyTitle(baseTitle, existingTitles) {
   const taken = new Set(existingTitles.map((t) => t.toLowerCase()));
   const stem = (baseTitle || 'Untitled').replace(/\s*\(Copy(?:\s+\d+)?\)$/i, '').trim() || 'Untitled';
@@ -80,17 +223,18 @@ function makeCopyTitle(baseTitle, existingTitles) {
 
 export function createNewProject(templateId = 'crateria') {
   const tpl = getTemplateLevel(templateId);
-  return {
-    version: 1,
+  const project = {
+    version: 2,
     title: tpl.title,
-    theme: tpl.theme,
-    cols: tpl.cols,
-    rows: tpl.rows,
-    grid: tpl.grid,
+    activeRoomIndex: 0,
+    rooms: tpl.rooms,
     physics: clone(PHYSICS_PRESETS[0].physics),
+    enemyConfig: createDefaultEnemyConfig(),
     sprites: createDefaultSprites(),
     sounds: createDefaultSounds(),
   };
+  syncActiveRoomMirrors(project);
+  return project;
 }
 
 export class ProjectStore {
@@ -112,7 +256,6 @@ export class ProjectStore {
       this.games = loaded.games;
       this.activeId = loaded.activeId;
     } else {
-      // Seamlessly migrate single-slot v1 autosave if present
       const migrated = this.loadLegacyAutosave();
       const firstProject = migrated || createNewProject('crateria');
       const firstSlot = {
@@ -136,9 +279,15 @@ export class ProjectStore {
     return slot || null;
   }
 
+  getActiveRoom() {
+    syncActiveRoomMirrors(this.project);
+    return this.project.rooms[this.project.activeRoomIndex];
+  }
+
   syncActiveProjectRef() {
     const slot = this.getActiveSlot();
     if (slot) {
+      syncActiveRoomMirrors(slot.project);
       this.project = slot.project;
     }
   }
@@ -149,6 +298,13 @@ export class ProjectStore {
   }
 
   notify(reason = 'update') {
+    // Keep active room in sync if caller mutated project.theme directly
+    const room = this.project?.rooms?.[this.project.activeRoomIndex || 0];
+    if (room && this.project.theme !== room.theme) {
+      room.theme = this.project.theme;
+    }
+    syncActiveRoomMirrors(this.project);
+
     const slot = this.getActiveSlot();
     if (slot) {
       slot.project = this.project;
@@ -161,6 +317,7 @@ export class ProjectStore {
   }
 
   pushHistory(snapshotOverride = null) {
+    syncActiveRoomMirrors(this.project);
     this.undoStack.push(clone(snapshotOverride || this.project));
     if (this.undoStack.length > MAX_HISTORY) {
       this.undoStack.shift();
@@ -185,6 +342,7 @@ export class ProjectStore {
     if (!this.canUndo()) return false;
     this.redoStack.push(clone(this.project));
     this.project = this.undoStack.pop();
+    syncActiveRoomMirrors(this.project);
     const slot = this.getActiveSlot();
     if (slot) slot.project = this.project;
     this.notify('history');
@@ -195,25 +353,126 @@ export class ProjectStore {
     if (!this.canRedo()) return false;
     this.undoStack.push(clone(this.project));
     this.project = this.redoStack.pop();
+    syncActiveRoomMirrors(this.project);
     const slot = this.getActiveSlot();
     if (slot) slot.project = this.project;
     this.notify('history');
     return true;
   }
 
+  // ===================== Multi-Room Management (Phase 2) =====================
+
+  switchRoom(index) {
+    if (index < 0 || index >= this.project.rooms.length) return false;
+    if (index === this.project.activeRoomIndex) return false;
+    this.project.activeRoomIndex = index;
+    syncActiveRoomMirrors(this.project);
+    this.notify('room-switch');
+    return true;
+  }
+
+  addRoom(name = null) {
+    if (this.project.rooms.length >= MAX_ROOMS) {
+      return { ok: false, error: `Maximum ${MAX_ROOMS} rooms per game.` };
+    }
+    this.pushHistory();
+    const num = this.project.rooms.length + 1;
+    const roomName = sanitizePlainText(name, 24, `${num}: Room ${num}`);
+    const theme = this.getActiveRoom().theme;
+    const room = createBlankRoom(roomName, theme);
+    this.project.rooms.push(room);
+    this.project.activeRoomIndex = this.project.rooms.length - 1;
+    syncActiveRoomMirrors(this.project);
+    this.notify('room-switch');
+    return { ok: true, room };
+  }
+
+  duplicateRoom(index) {
+    if (this.project.rooms.length >= MAX_ROOMS) {
+      return { ok: false, error: `Maximum ${MAX_ROOMS} rooms per game.` };
+    }
+    const src = this.project.rooms[index];
+    if (!src) return { ok: false, error: 'Room not found.' };
+    this.pushHistory();
+    const copy = clone(src);
+    copy.id = generateRoomId();
+    copy.name = sanitizePlainText(`${src.name} Copy`, 24, 'Room Copy');
+    this.project.rooms.splice(index + 1, 0, copy);
+    this.project.activeRoomIndex = index + 1;
+    syncActiveRoomMirrors(this.project);
+    this.notify('room-switch');
+    return { ok: true, room: copy };
+  }
+
+  renameRoom(index, rawName) {
+    const room = this.project.rooms[index];
+    if (!room) return false;
+    const clean = sanitizePlainText(rawName, 24, `Room ${index + 1}`);
+    if (room.name === clean) return false;
+    this.pushHistory();
+    room.name = clean;
+    this.notify('room-meta');
+    return true;
+  }
+
+  deleteRoom(index) {
+    if (this.project.rooms.length <= 1) {
+      return { ok: false, error: 'A game must have at least 1 room.' };
+    }
+    if (index < 0 || index >= this.project.rooms.length) return { ok: false };
+    this.pushHistory();
+    this.project.rooms.splice(index, 1);
+
+    // Remap warp destinations across remaining rooms
+    for (const r of this.project.rooms) {
+      for (const [k, warp] of Object.entries(r.contraptions.warps || {})) {
+        if (warp.targetRoom === index) {
+          warp.targetRoom = 0;
+        } else if (warp.targetRoom > index) {
+          warp.targetRoom--;
+        }
+        warp.targetRoom = Math.max(0, Math.min(this.project.rooms.length - 1, warp.targetRoom));
+      }
+    }
+
+    if (this.project.activeRoomIndex >= this.project.rooms.length) {
+      this.project.activeRoomIndex = this.project.rooms.length - 1;
+    }
+    syncActiveRoomMirrors(this.project);
+    this.notify('room-switch');
+    return { ok: true };
+  }
+
+  cleanupContraptionsAt(c, r) {
+    const room = this.getActiveRoom();
+    if (!room || !room.contraptions) return;
+    const key = `${c},${r}`;
+    const t = room.grid[r]?.[c];
+    if (t !== TILES.SWITCH && t !== TILES.LOCKED_DOOR && t !== TILES.MOVING_PLATFORM) {
+      room.contraptions.wires = room.contraptions.wires.filter((w) => w.from !== key && w.to !== key);
+    }
+    if (t !== TILES.MOVING_PLATFORM) delete room.contraptions.platforms[key];
+    if (t !== TILES.SIGN) delete room.contraptions.signs[key];
+    if (t !== TILES.WARP_DOOR) delete room.contraptions.warps[key];
+  }
+
   // ===================== Multi-Slot Library Operations =====================
 
   listGames() {
-    return this.games.map((slot) => ({
-      id: slot.id,
-      updatedAt: slot.updatedAt,
-      isActive: slot.id === this.activeId,
-      title: slot.project.title,
-      theme: slot.project.theme,
-      cols: slot.project.cols,
-      rows: slot.project.rows,
-      project: slot.project,
-    }));
+    return this.games.map((slot) => {
+      syncActiveRoomMirrors(slot.project);
+      return {
+        id: slot.id,
+        updatedAt: slot.updatedAt,
+        isActive: slot.id === this.activeId,
+        title: slot.project.title,
+        theme: slot.project.theme,
+        roomCount: slot.project.rooms.length,
+        cols: slot.project.cols,
+        rows: slot.project.rows,
+        project: slot.project,
+      };
+    });
   }
 
   getActiveId() {
@@ -244,9 +503,9 @@ export class ProjectStore {
     const target = this.games.find((g) => g.id === id);
     if (!target) return false;
 
-    // Persist current active slot before switching
     this.saveAutosave();
     this.activeId = target.id;
+    syncActiveRoomMirrors(target.project);
     this.project = target.project;
     this.clearHistory();
     this.saveLibrary();
@@ -263,7 +522,7 @@ export class ProjectStore {
 
     const newProj = createNewProject(templateId);
     if (typeof customTitle === 'string' && customTitle.trim()) {
-      newProj.title = customTitle.trim().slice(0, 32);
+      newProj.title = sanitizePlainText(customTitle, 32, newProj.title);
     } else if (this.games.some((g) => g.project.title.toLowerCase() === newProj.title.toLowerCase())) {
       const existing = this.games.map((g) => g.project.title);
       newProj.title = makeCopyTitle(newProj.title, existing);
@@ -302,6 +561,7 @@ export class ProjectStore {
 
     const source = this.games[idx];
     const copiedProject = clone(source.project);
+    syncActiveRoomMirrors(copiedProject);
     copiedProject.title = makeCopyTitle(
       source.project.title,
       this.games.map((g) => g.project.title)
@@ -313,7 +573,6 @@ export class ProjectStore {
       project: copiedProject,
     };
 
-    // Place clone directly after the source so it's easy to spot
     this.games.splice(idx + 1, 0, copySlot);
     const saved = this.saveLibrary();
     if (!saved) {
@@ -337,7 +596,7 @@ export class ProjectStore {
   renameGame(id, rawTitle) {
     const slot = this.games.find((g) => g.id === id);
     if (!slot) return false;
-    const clean = (typeof rawTitle === 'string' ? rawTitle.trim() : '').slice(0, 32) || 'Untitled Game';
+    const clean = sanitizePlainText(rawTitle, 32, 'Untitled Game');
     if (slot.project.title === clean) return false;
 
     if (slot.id === this.activeId) {
@@ -363,7 +622,6 @@ export class ProjectStore {
     const wasActive = id === this.activeId;
     this.games.splice(idx, 1);
 
-    // Always keep at least one editable game slot
     if (this.games.length === 0) {
       const fresh = {
         id: generateSlotId(),
@@ -384,6 +642,7 @@ export class ProjectStore {
     if (wasActive) {
       const next = this.games[Math.min(idx, this.games.length - 1)];
       this.activeId = next.id;
+      syncActiveRoomMirrors(next.project);
       this.project = next.project;
       this.clearHistory();
     }
@@ -399,16 +658,16 @@ export class ProjectStore {
     this.pushHistory();
     const tpl = getTemplateLevel(templateId);
     this.project.title = tpl.title;
-    this.project.theme = tpl.theme;
-    this.project.cols = tpl.cols;
-    this.project.rows = tpl.rows;
-    this.project.grid = tpl.grid;
+    this.project.rooms = tpl.rooms;
+    this.project.activeRoomIndex = 0;
+    syncActiveRoomMirrors(this.project);
     this.notify('template');
   }
 
   // ===================== Persistence & Validation =====================
 
   saveAutosave() {
+    syncActiveRoomMirrors(this.project);
     const slot = this.getActiveSlot();
     if (slot) {
       slot.project = this.project;
@@ -480,40 +739,40 @@ export class ProjectStore {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return null;
     }
-    if (!Array.isArray(parsed.grid) || parsed.grid.length === 0 || parsed.grid.length > MAX_ROWS) {
-      return null;
-    }
-    if (!Array.isArray(parsed.grid[0]) || parsed.grid[0].length === 0 || parsed.grid[0].length > MAX_COLS) {
+
+    // Hydrate either Phase 2 rooms[] or legacy Phase 1 single-grid format
+    let rawRooms = [];
+    if (Array.isArray(parsed.rooms) && parsed.rooms.length > 0) {
+      rawRooms = parsed.rooms.slice(0, MAX_ROOMS);
+    } else if (Array.isArray(parsed.grid) && parsed.grid.length > 0) {
+      rawRooms = [{
+        id: 'room_1',
+        name: '1: Main Room',
+        theme: parsed.theme,
+        grid: parsed.grid,
+        contraptions: parsed.contraptions,
+      }];
+    } else {
       return null;
     }
 
-    const rows = parsed.grid.length;
-    const cols = parsed.grid[0].length;
-    const cleanGrid = [];
-    let spawnSeen = false;
+    const rooms = [];
+    for (let i = 0; i < rawRooms.length; i++) {
+      const cleanRoom = sanitizeRoom(rawRooms[i], i, rawRooms.length);
+      if (cleanRoom) rooms.push(cleanRoom);
+    }
+    if (rooms.length === 0) return null;
 
-    for (let r = 0; r < rows; r++) {
-      const srcRow = parsed.grid[r];
-      if (!Array.isArray(srcRow)) return null;
-      const row = [];
-      for (let c = 0; c < cols; c++) {
-        const val = srcRow[c];
-        let tile = typeof val === 'number' && VALID_TILE_IDS.has(val) ? val : TILES.EMPTY;
-        if (tile === TILES.SPAWN) {
-          if (spawnSeen) tile = TILES.EMPTY;
-          else spawnSeen = true;
-        }
-        row.push(tile);
+    // Re-clamp warp targetRoom indices in case any invalid room was dropped
+    for (const r of rooms) {
+      for (const warp of Object.values(r.contraptions.warps)) {
+        warp.targetRoom = Math.max(0, Math.min(rooms.length - 1, warp.targetRoom));
       }
-      cleanGrid.push(row);
     }
 
     const base = createNewProject('crateria');
-    const rawTitle = typeof parsed.title === 'string' ? parsed.title.trim() : '';
-    const title = (rawTitle || base.title).slice(0, 32);
-    const theme = typeof parsed.theme === 'string' && Object.hasOwn(WORLD_THEMES, parsed.theme)
-      ? parsed.theme
-      : base.theme;
+    const title = sanitizePlainText(parsed.title, 32, base.title);
+    const activeRoomIndex = Math.round(clampNum(parsed.activeRoomIndex, 0, rooms.length - 1, 0));
 
     const rawPhys = parsed.physics && typeof parsed.physics === 'object' ? parsed.physics : {};
     const physics = {
@@ -528,6 +787,20 @@ export class ProjectStore {
       wallJump: rawPhys.wallJump === undefined ? base.physics.wallJump : Boolean(rawPhys.wallJump),
       airDash: rawPhys.airDash === undefined ? base.physics.airDash : Boolean(rawPhys.airDash),
     };
+
+    const rawEnemyCfg = parsed.enemyConfig && typeof parsed.enemyConfig === 'object' ? parsed.enemyConfig : {};
+    const enemyConfig = createDefaultEnemyConfig();
+    for (const [key, def] of Object.entries(enemyConfig)) {
+      const src = Object.hasOwn(rawEnemyCfg, key) && rawEnemyCfg[key] && typeof rawEnemyCfg[key] === 'object'
+        ? rawEnemyCfg[key]
+        : {};
+      enemyConfig[key] = {
+        speed: Math.round(clampNum(src.speed, 0, 140, def.speed)),
+        hp: Math.round(clampNum(src.hp, 1, 15, def.hp)),
+        stompable: src.stompable === undefined ? def.stompable : Boolean(src.stompable),
+        blastable: src.blastable === undefined ? def.blastable : Boolean(src.blastable),
+      };
+    }
 
     const rawSprites = parsed.sprites && typeof parsed.sprites === 'object' ? parsed.sprites : {};
     const sprites = {};
@@ -552,23 +825,25 @@ export class ProjectStore {
       };
     }
 
-    return {
-      version: 1,
+    const hydrated = {
+      version: 2,
       title,
-      theme,
-      cols,
-      rows,
-      grid: cleanGrid,
+      activeRoomIndex,
+      rooms,
       physics,
+      enemyConfig,
       sprites,
       sounds,
     };
+    syncActiveRoomMirrors(hydrated);
+    return hydrated;
   }
 
   exportJson(slotId = null) {
     const slot = slotId ? this.games.find((g) => g.id === slotId) : this.getActiveSlot();
     const proj = slot ? slot.project : this.project;
     if (!proj) return;
+    syncActiveRoomMirrors(proj);
     const safeName = (proj.title || 'retro-game')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
@@ -586,9 +861,6 @@ export class ProjectStore {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  /**
-   * Imports a .json game non-destructively as a brand-new slot in the library and opens it.
-   */
   async importJsonFile(file) {
     if (!file || file.size > MAX_IMPORT_BYTES) {
       throw new Error('Project file is too large (max 2 MB).');
@@ -625,9 +897,6 @@ export class ProjectStore {
     return slot;
   }
 
-  /**
-   * Explicitly saves a validated in-memory shared game into a new library slot (user opt-in).
-   */
   addSharedProject(sharedProject) {
     if (this.games.length >= MAX_SLOTS) {
       return { ok: false, error: `Library limit reached (${MAX_SLOTS} games). Delete an older game first.` };

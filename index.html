@@ -47,7 +47,7 @@
           </button>
           <button id="tab-feel" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-feel" data-tab="feel">
             <span class="tab-icon" aria-hidden="true">⚙</span>
-            <span>Hero &amp; Feel</span>
+            <span>Hero &amp; Enemies</span>
           </button>
           <button id="tab-sound" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-sound" data-tab="sound">
             <span class="tab-icon" aria-hidden="true">♪</span>
@@ -129,6 +129,10 @@
                 <span class="tool-glyph" aria-hidden="true">⌖</span>
                 <span class="tool-name">Pick</span>
               </button>
+              <button id="tool-link" class="tool-btn" data-tool="link" aria-pressed="false" title="Wire Switches, Platform Paths, Signs & Warps (L)">
+                <span class="tool-glyph" aria-hidden="true">☍</span>
+                <span class="tool-name">Link</span>
+              </button>
               <button id="tool-pan" class="tool-btn" data-tool="pan" aria-pressed="false" title="Drag to pan map (Space)">
                 <span class="tool-glyph" aria-hidden="true">✥</span>
                 <span class="tool-name">Pan</span>
@@ -188,6 +192,43 @@
             <div class="subbar-group subbar-right">
               <span id="cursor-coords" class="mono-readout">—</span>
               <button id="btn-clear-level" class="sub-btn danger-subtle" title="Clear tiles to empty floor">Reset Floor</button>
+            </div>
+          </div>
+
+          <!-- Contraption Inspector Bar (shown when Link tool selects a Switch, Moving Platform, Sign, or Warp Door) -->
+          <div id="contraption-bar" class="subbar contraption-bar hidden" role="region" aria-label="Contraption Inspector">
+            <div class="subbar-group">
+              <span id="contraption-badge" class="contraption-pill">LINK</span>
+              <span id="contraption-hint" class="contraption-hint">Tap a target on the map</span>
+            </div>
+
+            <!-- Sign message editor -->
+            <div id="inspect-sign-group" class="subbar-group contraption-controls hidden">
+              <input id="inspect-sign-input" class="contraption-input" type="text" maxlength="80" placeholder="Write sign message..." aria-label="Sign message text" />
+              <button id="btn-inspect-sign-save" class="small-btn accent-teal-mini">Save</button>
+            </div>
+
+            <!-- Warp door destination picker -->
+            <div id="inspect-warp-group" class="subbar-group contraption-controls hidden">
+              <label class="contraption-label" for="inspect-warp-room">Leads to:</label>
+              <select id="inspect-warp-room" class="console-select compact-select" aria-label="Warp destination room"></select>
+            </div>
+
+            <!-- Moving platform speed & hint -->
+            <div id="inspect-platform-group" class="subbar-group contraption-controls hidden">
+              <label class="contraption-label" for="inspect-plat-speed">Speed</label>
+              <input id="inspect-plat-speed" type="range" min="16" max="150" step="4" value="48" class="compact-range" />
+              <span id="inspect-plat-speed-val" class="mono-readout">48</span>
+            </div>
+
+            <!-- Switch wire actions -->
+            <div id="inspect-switch-group" class="subbar-group contraption-controls hidden">
+              <span id="inspect-switch-count" class="mono-readout">0 wires</span>
+              <button id="btn-inspect-clear-wires" class="sub-btn danger-subtle">Clear Wires</button>
+            </div>
+
+            <div class="subbar-group subbar-right">
+              <button id="btn-inspect-close" class="sub-btn" title="Done configuring (Esc)">Done ✕</button>
             </div>
           </div>
 
@@ -255,6 +296,18 @@
             </div>
           </div>
 
+          <!-- Bottom Multi-Room World Strip (Phase 2) -->
+          <div id="world-strip" class="world-strip" role="region" aria-label="World Rooms">
+            <span class="world-strip-label">ROOMS</span>
+            <div id="world-room-tabs" class="world-room-tabs" role="tablist" aria-label="Rooms in this game"></div>
+            <div class="world-strip-actions">
+              <button id="btn-room-add" class="room-action-btn accent-teal-mini" title="Add a new room (up to 6)">+ Room</button>
+              <button id="btn-room-dup" class="room-action-btn" title="Duplicate active room">⧉ Copy</button>
+              <button id="btn-room-rename" class="room-action-btn" title="Rename active room">✎ Rename</button>
+              <button id="btn-room-delete" class="room-action-btn danger-subtle" title="Delete active room">✕</button>
+            </div>
+          </div>
+
           <!-- Handheld Touch Controller (floats on Landscape/Chromebook, docks as Game Boy Deck in Portrait!) -->
           <div id="touch-controls" class="touch-controls hidden" aria-label="Handheld game controls">
             <div class="deck-branding" aria-hidden="true">
@@ -309,7 +362,7 @@
             </div>
             <div class="subbar-group">
               <button id="art-toggle-mirror" class="sub-btn" aria-pressed="false" title="Draw symmetrically left-to-right">⇄ Mirror X</button>
-              <button id="art-toggle-onion" class="sub-btn active" aria-pressed="true" title="Show Hero Idle faintly behind animation frames">◎ Onion Skin</button>
+              <button id="art-toggle-onion" class="sub-btn active" aria-pressed="true" title="Show previous Hero frame faintly behind animation frames">◎ Onion Skin</button>
               <button id="art-flip-h" class="sub-btn" title="Flip sprite horizontally">Flip H</button>
             </div>
             <div class="subbar-group subbar-right">
@@ -359,13 +412,13 @@
         </div>
       </section>
 
-      <!-- ===================== 3. HERO & FEEL LAB ===================== -->
+      <!-- ===================== 3. HERO & ENEMIES LAB ===================== -->
       <section id="panel-feel" class="studio-panel" role="tabpanel" aria-labelledby="tab-feel">
         <div class="lab-scroll">
           <div class="lab-header">
             <div>
-              <h2 class="lab-title">Hero Physics &amp; Abilities Lab</h2>
-              <p class="lab-subtitle">Pick a classic console feel or dial in your own Mario &amp; Metroid moveset.</p>
+              <h2 class="lab-title">Hero Physics &amp; Enemy Designer</h2>
+              <p class="lab-subtitle">Tune your Mario &amp; Metroid hero feel and customize every enemy &amp; boss in your game.</p>
             </div>
             <button id="btn-feel-play" class="play-btn small">▶ Test Feel Now</button>
           </div>
@@ -445,6 +498,18 @@
                   <input id="toggle-airDash" type="checkbox" class="console-switch" />
                 </label>
               </div>
+            </div>
+
+            <!-- Enemy & Boss Designer (Phase 2) -->
+            <div class="lab-card full-span">
+              <div class="enemy-designer-header">
+                <div>
+                  <div class="section-label">ENEMY &amp; BOSS DESIGNER</div>
+                  <p class="card-note">Customize HP, movement speed, and vulnerabilities for every creature—including the giant multi-HP Arena Boss!</p>
+                </div>
+                <button id="btn-reset-enemies" class="small-btn">Reset Enemies</button>
+              </div>
+              <div id="enemy-designer-list" class="enemy-designer-grid" aria-label="Enemy Designer"></div>
             </div>
           </div>
         </div>
