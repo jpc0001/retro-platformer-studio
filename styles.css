@@ -2290,8 +2290,48 @@ input[type="range"] {
 }
 
 .studio-shell.handheld-playing #world-strip,
-.studio-shell.handheld-playing #contraption-bar {
+.studio-shell.handheld-playing #contraption-bar,
+.studio-shell.handheld-playing #room-size-bar {
   display: none !important;
+}
+
+/* Room Size Bar */
+.size-btn {
+  gap: 5px;
+  border-color: rgba(43, 155, 151, 0.45);
+}
+
+.compact-readout {
+  min-width: auto;
+  color: var(--accent-amber);
+}
+
+.room-size-bar {
+  background: #17202b;
+  border-bottom: 1px solid rgba(230, 168, 37, 0.35);
+  height: auto;
+  min-height: 44px;
+  padding: 6px 12px;
+  flex-wrap: wrap;
+}
+
+.size-num-input {
+  width: 60px;
+  height: 32px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-well);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.size-num-input:focus {
+  outline: none;
+  border-color: var(--accent-amber);
 }
 
 /* Enemy & Boss Designer */

@@ -30,10 +30,11 @@ export class LevelEditor {
     this.camY = 0;
     this.showGrid = true;
     this.showGhost = true;
+    this.showMiniMap = true;
 
     this.spacePanning = false;
     this.activePointerId = null;
-    this.activeAction = null; // 'paint' | 'erase' | 'box' | 'pan'
+    this.activeAction = null; // 'paint' | 'erase' | 'box' | 'pan' | 'minimap'
     this.panStart = null;
     this.lastCell = null;
     this.boxStart = null;
@@ -67,7 +68,7 @@ export class LevelEditor {
 
   setZoom(nextZoom, anchorX = null, anchorY = null) {
     const prevZoom = this.zoom;
-    const clamped = Math.max(1.25, Math.min(4.5, nextZoom));
+    const clamped = Math.max(0.75, Math.min(4.5, nextZoom));
     this.zoom = Math.round(clamped * 20) / 20;
     const viewW = this.canvas.clientWidth || 800;
     const viewH = this.canvas.clientHeight || 450;
@@ -83,6 +84,60 @@ export class LevelEditor {
     this.clampCamera();
     this.onZoomChange(this.zoom);
     return this.zoom;
+  }
+
+  focusOnSpawn() {
+    const p = this.store.project;
+    if (!p || !Array.isArray(p.grid)) return;
+    let spawnC = 2;
+    let spawnR = Math.max(0, p.rows - 4);
+    outer: for (let r = 0; r < p.rows; r++) {
+      for (let c = 0; c < p.cols; c++) {
+        if (p.grid[r][c] === TILES.SPAWN) {
+          spawnC = c;
+          spawnR = r;
+          break outer;
+        }
+      }
+    }
+    const viewW = this.canvas.clientWidth || 800;
+    const viewH = this.canvas.clientHeight || 450;
+    this.camX = spawnC * TILE_SIZE * this.zoom - viewW * 0.18;
+    this.camY = spawnR * TILE_SIZE * this.zoom - viewH * 0.72;
+    this.clampCamera();
+  }
+
+  getMiniMapRect(viewW, viewH) {
+    const p = this.store.project;
+    if (!this.showMiniMap || !p || viewW < 360 || viewH < 220) return null;
+    const maxW = Math.min(188, Math.floor(viewW * 0.28));
+    const maxH = 74;
+    const scale = Math.min(maxW / p.cols, maxH / p.rows, 2.5);
+    const w = Math.max(48, Math.round(p.cols * scale));
+    const h = Math.max(24, Math.round(p.rows * scale));
+    return {
+      x: viewW - w - 14,
+      y: viewH - h - 14,
+      w,
+      h,
+      scaleX: w / p.cols,
+      scaleY: h / p.rows,
+    };
+  }
+
+  jumpCameraFromMiniMap(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const mm = this.getMiniMapRect(rect.width, rect.height);
+    if (!mm) return false;
+    const p = this.store.project;
+    const relX = Math.max(0, Math.min(1, (sx - mm.x) / mm.w));
+    const relY = Math.max(0, Math.min(1, (sy - mm.y) / mm.h));
+    this.camX = relX * p.cols * TILE_SIZE * this.zoom - rect.width / 2;
+    this.camY = relY * p.rows * TILE_SIZE * this.zoom - rect.height / 2;
+    this.clampCamera();
+    return true;
   }
 
   setSpacePanning(active) {
@@ -174,6 +229,22 @@ export class LevelEditor {
       if (this.activePointerId !== null) return; // isolate single active touch/pointer
       if (e.button > 2) return; // ignore extra mouse side buttons
 
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const mm = this.getMiniMapRect(rect.width, rect.height);
+      if (mm && sx >= mm.x - 4 && sx <= mm.x + mm.w + 4 && sy >= mm.y - 4 && sy <= mm.y + mm.h + 4) {
+        this.activePointerId = e.pointerId;
+        this.activeAction = 'minimap';
+        try {
+          this.canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        this.jumpCameraFromMiniMap(e.clientX, e.clientY);
+        return;
+      }
+
       const pos = this.screenToCell(e.clientX, e.clientY);
       this.hoverCell = { c: pos.c, r: pos.r };
 
@@ -230,6 +301,11 @@ export class LevelEditor {
       this.onHoverCoord(inBounds ? pos.c : null, inBounds ? pos.r : null);
 
       if (this.activePointerId === null) return;
+
+      if (this.activeAction === 'minimap') {
+        this.jumpCameraFromMiniMap(e.clientX, e.clientY);
+        return;
+      }
 
       if (this.activeAction === 'pan' && this.panStart) {
         this.camX = this.panStart.camX - (e.clientX - this.panStart.x);
@@ -732,6 +808,66 @@ export class LevelEditor {
       ctx.lineWidth = 1.5 / this.zoom;
       ctx.strokeRect(x, y, TILE_SIZE, TILE_SIZE);
     }
+
+    ctx.restore();
+
+    // Interactive Retro Mini-Map Navigator (bottom-right)
+    this.renderMiniMap(ctx, viewW, viewH);
+  }
+
+  renderMiniMap(ctx, viewW, viewH) {
+    const mm = this.getMiniMapRect(viewW, viewH);
+    if (!mm) return;
+    const p = this.store.project;
+
+    ctx.save();
+    // Chassis panel
+    ctx.fillStyle = 'rgba(13, 17, 25, 0.84)';
+    ctx.fillRect(mm.x - 4, mm.y - 4, mm.w + 8, mm.h + 8);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(mm.x - 4, mm.y - 4, mm.w + 8, mm.h + 8);
+
+    // Tile dots
+    const sx = mm.scaleX;
+    const sy = mm.scaleY;
+    const pw = Math.max(1, Math.ceil(sx));
+    const ph = Math.max(1, Math.ceil(sy));
+
+    for (let r = 0; r < p.rows; r++) {
+      const row = p.grid[r];
+      for (let c = 0; c < p.cols; c++) {
+        const t = row[c];
+        if (t === TILES.EMPTY) continue;
+        let color = '#60708a';
+        if (t === TILES.GRASS) color = '#4ac96b';
+        else if (t === TILES.DIRT || t === TILES.BRICK || t === TILES.CRUMBLE) color = '#b57445';
+        else if (t === TILES.ICE) color = '#7fd4ff';
+        else if (t === TILES.LAVA || t === TILES.SPIKE) color = '#e84138';
+        else if (t === TILES.SPAWN) color = '#73e6e0';
+        else if (t === TILES.GOAL) color = '#ffd23f';
+        else if (t === TILES.WARP_DOOR) color = '#b388ff';
+        else if (t === TILES.ENEMY_BOSS) color = '#ff3b5c';
+        else if (t === TILES.COIN || t === TILES.KEY || t === TILES.QUESTION) color = '#ffd23f';
+        else if (t >= 30) color = '#ff7b54';
+        ctx.fillStyle = color;
+        ctx.fillRect(mm.x + c * sx, mm.y + r * sy, pw, ph);
+      }
+    }
+
+    // Current viewport window rectangle
+    const worldW = p.cols * TILE_SIZE * this.zoom;
+    const worldH = p.rows * TILE_SIZE * this.zoom;
+    const vx = mm.x + (Math.max(0, this.camX) / worldW) * mm.w;
+    const vy = mm.y + (Math.max(0, this.camY) / worldH) * mm.h;
+    const vw = Math.min(mm.w, (viewW / worldW) * mm.w);
+    const vh = Math.min(mm.h, (viewH / worldH) * mm.h);
+
+    ctx.fillStyle = 'rgba(255, 210, 63, 0.14)';
+    ctx.strokeStyle = '#ffd23f';
+    ctx.lineWidth = 1.25;
+    ctx.fillRect(vx, vy, Math.max(6, vw), Math.max(6, vh));
+    ctx.strokeRect(vx, vy, Math.max(6, vw), Math.max(6, vh));
 
     ctx.restore();
   }

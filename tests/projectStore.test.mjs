@@ -159,3 +159,80 @@ test('hydrates legacy Phase 1 single-grid save JSON into a valid Phase 2 project
   assert.equal(hydrated.rooms[0].grid[0][0], 20);
   assert.ok(hydrated.enemyConfig.boss.hp >= 1);
 });
+
+test('resizeActiveRoom expands width, sky (shifting contraptions), cave, and supports Undo cleanly', async () => {
+  localStorage.clear();
+  const { TILES } = await import('../src/constants.js');
+  const store = new ProjectStore();
+  const r0 = store.getActiveRoom();
+  const origCols = r0.cols;
+  const origRows = r0.rows;
+  assert.equal(origCols, 120);
+  assert.equal(origRows, 22);
+  assert.ok(r0.contraptions.signs['5,18']);
+
+  // Expand Sky (+12 rows anchored at bottom) -> shifts sign & wires down by +12 rows!
+  const skyRes = store.resizeActiveRoom(origCols, origRows + 12, { verticalAnchor: 'bottom' });
+  assert.equal(skyRes.ok, true);
+  assert.equal(skyRes.rowOffset, 12);
+  assert.equal(store.getActiveRoom().rows, origRows + 12);
+  assert.equal(store.getActiveRoom().contraptions.signs['5,18'], undefined);
+  assert.ok(store.getActiveRoom().contraptions.signs['5,30']);
+  assert.equal(store.getActiveRoom().grid[30][5], TILES.SIGN);
+
+  // Expand Width (+24 cols) & Cave (+8 rows anchored at top -> sign stays at row 30)
+  const wideRes = store.resizeActiveRoom(origCols + 24, origRows + 20, { verticalAnchor: 'top', extendFloor: true });
+  assert.equal(wideRes.ok, true);
+  assert.equal(store.getActiveRoom().cols, origCols + 24);
+  assert.equal(store.getActiveRoom().rows, origRows + 20);
+  assert.ok(store.getActiveRoom().contraptions.signs['5,30']);
+
+  // Undo twice restores original 120x22 room & sign coordinate!
+  assert.equal(store.undo(), true);
+  assert.equal(store.undo(), true);
+  assert.equal(store.getActiveRoom().cols, origCols);
+  assert.equal(store.getActiveRoom().rows, origRows);
+  assert.ok(store.getActiveRoom().contraptions.signs['5,18']);
+});
+
+test('all 7 premade templates build valid, bounded rooms with Spawn and Goal', async () => {
+  const { TEMPLATE_CATALOG, getTemplateLevel } = await import('../src/defaultLevels.js');
+  const { TILES } = await import('../src/constants.js');
+  assert.equal(TEMPLATE_CATALOG.length, 7);
+
+  for (const entry of TEMPLATE_CATALOG) {
+    const tpl = getTemplateLevel(entry.id);
+    assert.ok(tpl.rooms.length >= 1, `${entry.id} must have >=1 room`);
+    let hasGoal = false;
+    for (const rm of tpl.rooms) {
+      assert.equal(rm.grid.length, rm.rows);
+      assert.equal(rm.grid[0].length, rm.cols);
+      let hasSpawn = false;
+      for (let r = 0; r < rm.rows; r++) {
+        for (let c = 0; c < rm.cols; c++) {
+          if (rm.grid[r][c] === TILES.SPAWN) hasSpawn = true;
+          if (rm.grid[r][c] === TILES.GOAL) hasGoal = true;
+        }
+      }
+      assert.ok(hasSpawn, `${entry.id} room "${rm.name}" must contain a Hero Spawn`);
+      // Verify all contraption coordinates are in bounds
+      for (const w of rm.contraptions.wires) {
+        const [fc, fr] = w.from.split(',').map(Number);
+        const [tc, tr] = w.to.split(',').map(Number);
+        assert.ok(fc >= 0 && fc < rm.cols && fr >= 0 && fr < rm.rows, `${entry.id} wire.from in bounds`);
+        assert.ok(tc >= 0 && tc < rm.cols && tr >= 0 && tr < rm.rows, `${entry.id} wire.to in bounds`);
+      }
+      for (const [k, plat] of Object.entries(rm.contraptions.platforms)) {
+        const [pc, pr] = k.split(',').map(Number);
+        assert.equal(rm.grid[pr][pc], TILES.MOVING_PLATFORM, `${entry.id} platform at ${k}`);
+        assert.ok(plat.endC >= 0 && plat.endC < rm.cols && plat.endR >= 0 && plat.endR < rm.rows);
+      }
+      for (const [k, warp] of Object.entries(rm.contraptions.warps)) {
+        const [wc, wr] = k.split(',').map(Number);
+        assert.equal(rm.grid[wr][wc], TILES.WARP_DOOR, `${entry.id} warp at ${k}`);
+        assert.ok(warp.targetRoom >= 0 && warp.targetRoom < tpl.rooms.length);
+      }
+    }
+    assert.ok(hasGoal, `${entry.id} must contain a Goal Portal`);
+  }
+});

@@ -162,10 +162,13 @@
               </div>
               <div class="template-row">
                 <select id="template-select" class="console-select" aria-label="Load starter level">
-                  <option value="crateria">Crateria Kingdom</option>
-                  <option value="cavern">Metroid Cavern</option>
-                  <option value="skyrun">Sky Castle Run</option>
-                  <option value="blank">Blank Canvas</option>
+                  <option value="crateria">Crateria Kingdom (2 Rooms)</option>
+                  <option value="marathon">Mario Marathon (200-Wide)</option>
+                  <option value="brinstar">Brinstar Tower (Tall Shaft)</option>
+                  <option value="fortress">Volcano Fortress (Boss Keep)</option>
+                  <option value="cavern">Metroid Cavern (120×26)</option>
+                  <option value="skyrun">Sky Castle Run (144×24)</option>
+                  <option value="blank">Blank Canvas (120×24)</option>
                 </select>
                 <button id="btn-load-template" class="small-btn" title="Replace level with starter template">Go</button>
               </div>
@@ -178,20 +181,60 @@
           <!-- Stage Sub-toolbar -->
           <div id="editor-subbar" class="subbar">
             <div class="subbar-group">
-              <button id="btn-zoom-out" class="sub-btn" title="Zoom out" aria-label="Zoom out">−</button>
+              <button id="btn-zoom-out" class="sub-btn" title="Zoom out (down to 0.75×)" aria-label="Zoom out">−</button>
               <span id="zoom-readout" class="mono-readout">2.5×</span>
               <button id="btn-zoom-in" class="sub-btn" title="Zoom in" aria-label="Zoom in">+</button>
             </div>
 
             <div class="subbar-group">
+              <button id="btn-room-size" class="sub-btn size-btn" aria-expanded="false" aria-controls="room-size-bar" title="Make this room wider or taller (up to 320×64)">
+                <span>Size:</span>
+                <span id="room-size-readout" class="mono-readout compact-readout">120×22</span>
+                <span aria-hidden="true">▾</span>
+              </button>
               <button id="btn-toggle-grid" class="sub-btn active" aria-pressed="true" title="Show tile grid">Grid</button>
+              <button id="btn-toggle-minimap" class="sub-btn active" aria-pressed="true" title="Show clickable mini-map navigator">Map</button>
               <button id="btn-toggle-ghost" class="sub-btn active" aria-pressed="true" title="Show Mario Maker jump trail from last playtest">Jump Trail</button>
               <button id="btn-toggle-touch" class="sub-btn" aria-pressed="false" title="Show on-screen touchscreen game controls during play">Touch Pad</button>
             </div>
 
             <div class="subbar-group subbar-right">
               <span id="cursor-coords" class="mono-readout">—</span>
-              <button id="btn-clear-level" class="sub-btn danger-subtle" title="Clear tiles to empty floor">Reset Floor</button>
+              <button id="btn-clear-level" class="sub-btn danger-subtle" title="Clear active room to clean floor">Reset Floor</button>
+            </div>
+          </div>
+
+          <!-- Room Size & Quick Expand Bar (toggled from Size button) -->
+          <div id="room-size-bar" class="subbar room-size-bar hidden" role="region" aria-label="Room Size Controls">
+            <div class="subbar-group">
+              <span class="contraption-pill">ROOM SIZE</span>
+              <button id="btn-expand-right" class="sub-btn accent-teal-mini" title="Add 24 columns to the right side of this room">+24 Wide →</button>
+              <button id="btn-expand-sky" class="sub-btn accent-teal-mini" title="Add 12 rows of sky above (keeps your ground at the bottom)">+12 Sky ↑</button>
+              <button id="btn-expand-cave" class="sub-btn accent-teal-mini" title="Add 12 underground rows below your current floor">+12 Cave ↓</button>
+            </div>
+
+            <div class="subbar-group">
+              <select id="room-size-preset" class="console-select compact-select" aria-label="Room size preset">
+                <option value="">Size Presets…</option>
+                <option value="96x20">Standard (96×20)</option>
+                <option value="180x24">Long Course (180×24)</option>
+                <option value="80x48">Tall Metroid Shaft (80×48)</option>
+                <option value="240x40">Giant World (240×40)</option>
+                <option value="320x48">Mega World (320×48)</option>
+              </select>
+            </div>
+
+            <div class="subbar-group">
+              <label class="contraption-label" for="input-room-cols">W</label>
+              <input id="input-room-cols" class="size-num-input" type="number" min="40" max="320" step="4" value="120" aria-label="Room width in tiles" />
+              <span class="contraption-label">×</span>
+              <label class="contraption-label" for="input-room-rows">H</label>
+              <input id="input-room-rows" class="size-num-input" type="number" min="16" max="64" step="2" value="22" aria-label="Room height in tiles" />
+              <button id="btn-room-size-apply" class="small-btn">Apply</button>
+            </div>
+
+            <div class="subbar-group subbar-right">
+              <button id="btn-room-size-close" class="sub-btn" title="Close Room Size bar">Done ✕</button>
             </div>
           </div>
 
@@ -301,7 +344,7 @@
             <span class="world-strip-label">ROOMS</span>
             <div id="world-room-tabs" class="world-room-tabs" role="tablist" aria-label="Rooms in this game"></div>
             <div class="world-strip-actions">
-              <button id="btn-room-add" class="room-action-btn accent-teal-mini" title="Add a new room (up to 6)">+ Room</button>
+              <button id="btn-room-add" class="room-action-btn accent-teal-mini" title="Add a new room (up to 8)">+ Room</button>
               <button id="btn-room-dup" class="room-action-btn" title="Duplicate active room">⧉ Copy</button>
               <button id="btn-room-rename" class="room-action-btn" title="Rename active room">✎ Rename</button>
               <button id="btn-room-delete" class="room-action-btn danger-subtle" title="Delete active room">✕</button>
@@ -550,10 +593,13 @@
         <div class="modal-toolbar">
           <div class="modal-toolbar-group">
             <select id="modal-new-template" class="console-select" aria-label="Template for new game">
-              <option value="crateria">Crateria Kingdom</option>
-              <option value="cavern">Metroid Cavern</option>
-              <option value="skyrun">Sky Castle Run</option>
-              <option value="blank">Blank Canvas</option>
+              <option value="crateria">Crateria Kingdom (2 Rooms)</option>
+              <option value="marathon">Mario Marathon (200-Wide)</option>
+              <option value="brinstar">Brinstar Tower (Tall Shaft)</option>
+              <option value="fortress">Volcano Fortress (Boss Keep)</option>
+              <option value="cavern">Metroid Cavern (120×26)</option>
+              <option value="skyrun">Sky Castle Run (144×24)</option>
+              <option value="blank">Blank Canvas (120×24)</option>
             </select>
             <button id="btn-modal-new-game" class="action-btn accent-teal">+ New Game</button>
           </div>

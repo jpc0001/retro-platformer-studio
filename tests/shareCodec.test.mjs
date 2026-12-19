@@ -39,23 +39,24 @@ function toBase64Url(bytes) {
   return Buffer.from(bytes).toString('base64url');
 }
 
-test('round-trips 2-room Phase 2 Crateria Kingdom compactly (< 1,400 chars) with contraptions & warps', async () => {
+test('round-trips expanded 2-room Crateria Kingdom (120×22 + 84×22) compactly (< 2,000 chars)', async () => {
   const orig = createNewProject('crateria');
   assert.equal(orig.rooms.length, 2);
 
   const { hash, stats } = await encodeSharedGame(orig);
 
   assert.ok(hash.startsWith(SHARE_HASH_PREFIX_V2));
-  assert.ok(stats.encodedChars < 1400, `Expected compact multi-room URL (< 1400 chars), got ${stats.encodedChars}`);
+  assert.ok(stats.encodedChars < 2000, `Expected compact multi-room URL (< 2000 chars), got ${stats.encodedChars}`);
   assert.equal(stats.customSpriteCount, 0);
   assert.equal(stats.roomCount, 2);
 
   const { project } = await decodeSharedHash(`https://jpc0001.github.io/retro-platformer-studio/${hash}`);
   assert.equal(project.title, orig.title);
   assert.equal(project.rooms.length, 2);
-  assert.equal(project.rooms[0].name, orig.rooms[0].name);
-  assert.equal(project.rooms[1].name, orig.rooms[1].name);
-  assert.equal(project.rooms[1].theme, orig.rooms[1].theme);
+  assert.equal(project.rooms[0].cols, 120);
+  assert.equal(project.rooms[0].rows, 22);
+  assert.equal(project.rooms[1].cols, 84);
+  assert.equal(project.rooms[1].rows, 22);
   assert.deepEqual(project.rooms[0].grid, orig.rooms[0].grid);
   assert.deepEqual(project.rooms[1].grid, orig.rooms[1].grid);
   assert.deepEqual(project.rooms[0].contraptions, orig.rooms[0].contraptions);
@@ -64,6 +65,24 @@ test('round-trips 2-room Phase 2 Crateria Kingdom compactly (< 1,400 chars) with
   assert.deepEqual(project.enemyConfig, orig.enemyConfig);
   assert.deepEqual(project.sprites.hero_idle, orig.sprites.hero_idle);
   assert.deepEqual(project.sounds, orig.sounds);
+});
+
+test('round-trips big premade levels (Mario Marathon 200×22, Brinstar Tower 80×48, Volcano Fortress 140×28) compactly', async () => {
+  for (const id of ['marathon', 'brinstar', 'fortress']) {
+    const orig = createNewProject(id);
+    const { hash, stats } = await encodeSharedGame(orig);
+    assert.ok(hash.startsWith(SHARE_HASH_PREFIX_V2));
+    assert.ok(stats.encodedChars < 2500, `Expected compact URL for ${id}, got ${stats.encodedChars}`);
+    const { project } = await decodeSharedHash(hash);
+    assert.equal(project.title, orig.title);
+    assert.equal(project.rooms.length, orig.rooms.length);
+    for (let i = 0; i < orig.rooms.length; i++) {
+      assert.equal(project.rooms[i].cols, orig.rooms[i].cols);
+      assert.equal(project.rooms[i].rows, orig.rooms[i].rows);
+      assert.deepEqual(project.rooms[i].grid, orig.rooms[i].grid);
+      assert.deepEqual(project.rooms[i].contraptions, orig.rooms[i].contraptions);
+    }
+  }
 });
 
 test('round-trips custom hero sprite, enemyConfig, physics, and 8-bit sounds accurately', async () => {

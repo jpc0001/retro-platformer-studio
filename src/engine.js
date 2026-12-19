@@ -329,7 +329,8 @@ export class PlatformerEngine {
     };
 
     this.camX = Math.max(0, this.player.x - 160);
-    this.camY = 0;
+    this.camY = Math.max(0, this.player.y - 120);
+    this.snapCameraOnNextRender = true;
     this.onAbilityChange(this.player.abilities, false);
   }
 
@@ -617,7 +618,8 @@ export class PlatformerEngine {
     pl.onLadder = false;
     pl.warpCooldown = 0.75;
     this.camX = Math.max(0, pl.x - 160);
-    this.camY = 0;
+    this.camY = Math.max(0, pl.y - 120);
+    this.snapCameraOnNextRender = true;
     this.onPickup(this.roomName.toUpperCase(), 'Entered new room');
   }
 
@@ -1199,6 +1201,7 @@ export class PlatformerEngine {
       pl.dropThroughTimer = 0;
       pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
       this.enemyProjectiles = [];
+      this.snapCameraOnNextRender = true;
       return true;
     }
 
@@ -1529,7 +1532,9 @@ export class PlatformerEngine {
     const worldH = this.rows * TILE_SIZE;
     const worldW = this.cols * TILE_SIZE;
     const minScale = viewW < 520 ? 1.5 : 2;
-    let rawScale = Math.max(minScale, Math.min(3.5, viewH / worldH));
+    // Keep crisp retro NES/SNES zoom on tall rooms (>18 rows) so vertical Metroid shafts scroll cleanly
+    const refHeight = Math.min(worldH, 18 * TILE_SIZE);
+    let rawScale = Math.max(minScale, Math.min(3.5, viewH / refHeight));
     if (viewW < 520) {
       rawScale = Math.max(1.5, Math.min(rawScale, viewW / (14 * TILE_SIZE)));
     }
@@ -1545,9 +1550,15 @@ export class PlatformerEngine {
       0,
       Math.min(Math.max(0, worldH - visH), this.player.y - visH * 0.55)
     );
-    const camAlpha = 1 - Math.exp(-9 * Math.min(0.05, frameDt));
-    this.camX += (targetCamX - this.camX) * camAlpha;
-    this.camY += (targetCamY - this.camY) * camAlpha;
+    if (this.snapCameraOnNextRender) {
+      this.camX = targetCamX;
+      this.camY = targetCamY;
+      this.snapCameraOnNextRender = false;
+    } else {
+      const camAlpha = 1 - Math.exp(-9 * Math.min(0.05, frameDt));
+      this.camX += (targetCamX - this.camX) * camAlpha;
+      this.camY += (targetCamY - this.camY) * camAlpha;
+    }
 
     let shakeX = 0;
     let shakeY = 0;

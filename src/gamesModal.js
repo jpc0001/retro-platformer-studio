@@ -46,7 +46,7 @@ function renderGameThumbnail(canvas, project) {
   }
 
   const startC = Math.max(0, Math.min(Math.max(0, project.cols - visCols), spawnC - 4));
-  const startR = Math.max(0, Math.min(Math.max(0, project.rows - visRows), project.rows - visRows));
+  const startR = Math.max(0, Math.min(Math.max(0, project.rows - visRows), spawnR - Math.floor(visRows * 0.65)));
 
   for (let r = startR; r < Math.min(project.rows, startR + visRows); r++) {
     for (let c = startC; c < Math.min(project.cols, startC + visCols); c++) {

@@ -1,7 +1,18 @@
 export const TILE_SIZE = 16;
-export const DEFAULT_COLS = 72;
-export const DEFAULT_ROWS = 18;
-export const MAX_ROOMS = 6;
+export const DEFAULT_COLS = 120;
+export const DEFAULT_ROWS = 24;
+export const MIN_COLS = 40;
+export const MAX_COLS = 320;
+export const MIN_ROWS = 16;
+export const MAX_ROWS = 64;
+export const MAX_ROOMS = 8;
+
+export const ROOM_SIZE_PRESETS = [
+  { id: 'standard', label: 'Standard (96×20)', cols: 96, rows: 20 },
+  { id: 'long', label: 'Long Course (180×24)', cols: 180, rows: 24 },
+  { id: 'tower', label: 'Tall Shaft (80×48)', cols: 80, rows: 48 },
+  { id: 'giant', label: 'Giant World (240×40)', cols: 240, rows: 40 },
+];
 
 export const TILES = {
   EMPTY: 0,

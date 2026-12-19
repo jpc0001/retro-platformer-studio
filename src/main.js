@@ -1,6 +1,7 @@
 import {
   DEFAULT_ENEMY_CONFIG,
   MAX_ROOMS,
+  TILE_SIZE,
   TILE_CATALOG,
   TILE_BY_ID,
   SPRITE_GROUPS,
@@ -74,6 +75,7 @@ const mainCtx = mainCanvas.getContext('2d');
 const stageContainer = document.getElementById('stage-container');
 const levelSidebar = document.getElementById('level-sidebar');
 const editorSubbar = document.getElementById('editor-subbar');
+const roomSizeBar = document.getElementById('room-size-bar');
 const contraptionBar = document.getElementById('contraption-bar');
 const worldStrip = document.getElementById('world-strip');
 const worldRoomTabs = document.getElementById('world-room-tabs');
@@ -376,6 +378,9 @@ function startPlay({ pauseForTapStart = false } = {}) {
   pickupToast.classList.add('hidden');
   levelEditor.clearLinkSelection();
   contraptionBar.classList.add('hidden');
+  roomSizeBar.classList.add('hidden');
+  const sizeBtn = document.getElementById('btn-room-size');
+  if (sizeBtn) sizeBtn.setAttribute('aria-expanded', 'false');
   worldStrip.classList.add('hidden');
   levelSidebar.classList.add('collapsed');
   editorSubbar.classList.add('hidden');
@@ -1433,6 +1438,28 @@ function bindControls() {
     if (store.redo()) showStatusToast('Redid change');
   });
 
+  function syncRoomSizeUI() {
+    const room = store.getActiveRoom();
+    if (!room) return;
+    const readout = document.getElementById('room-size-readout');
+    const colsInp = document.getElementById('input-room-cols');
+    const rowsInp = document.getElementById('input-room-rows');
+    if (readout) readout.textContent = `${room.cols}×${room.rows}`;
+    if (colsInp) colsInp.value = String(room.cols);
+    if (rowsInp) rowsInp.value = String(room.rows);
+  }
+
+  function setRoomSizeBarOpen(open) {
+    roomSizeBar.classList.toggle('hidden', !open);
+    const btn = document.getElementById('btn-room-size');
+    if (btn) {
+      btn.setAttribute('aria-expanded', String(open));
+      btn.classList.toggle('active', open);
+    }
+    if (open) syncRoomSizeUI();
+    requestAnimationFrame(resizeMainCanvas);
+  }
+
   store.onChange((_, reason) => {
     syncTopbarPlayDisabledState();
     gamesModal.syncCountBadge();
@@ -1445,6 +1472,7 @@ function bindControls() {
       syncThemeUI();
       syncFeelLabUI();
       renderWorldStrip();
+      syncRoomSizeUI();
       levelEditor.clearLinkSelection();
       pixelEditor.render();
       if (activeTab === 'sound') renderSoundCards();
@@ -1453,10 +1481,14 @@ function bindControls() {
     } else if (reason === 'room-switch') {
       syncThemeUI();
       renderWorldStrip();
+      syncRoomSizeUI();
       levelEditor.clearLinkSelection();
       engine.clearGhostTrail();
-      levelEditor.camX = 0;
-      levelEditor.camY = 0;
+      levelEditor.focusOnSpawn();
+    } else if (reason === 'room-resize') {
+      syncRoomSizeUI();
+      levelEditor.clearLinkSelection();
+      levelEditor.clampCamera();
     } else if (reason === 'room-meta' || reason === 'theme') {
       renderWorldStrip();
     } else if (reason === 'enemy-config') {
@@ -1464,14 +1496,14 @@ function bindControls() {
     }
     if (reason === 'import' || reason === 'template' || reason === 'switch') {
       engine.clearGhostTrail();
-      levelEditor.camX = 0;
-      levelEditor.camY = 0;
+      levelEditor.focusOnSpawn();
     }
     if (store.lastStorageError) {
       showStatusToast('Browser storage full — export & delete old games to keep saving.');
     }
   });
   syncTopbarPlayDisabledState();
+  syncRoomSizeUI();
 
   // Save / Load JSON
   document.getElementById('btn-save-json').addEventListener('click', () => {
@@ -1513,10 +1545,77 @@ function bindControls() {
   });
   updateZoomReadout(levelEditor.zoom);
 
+  document.getElementById('btn-room-size').addEventListener('click', () => {
+    const isHidden = roomSizeBar.classList.contains('hidden');
+    setRoomSizeBarOpen(isHidden);
+  });
+  document.getElementById('btn-room-size-close').addEventListener('click', () => {
+    setRoomSizeBarOpen(false);
+  });
+
+  // Quick Expand & Room Size Preset controls
+  const applyRoomResize = (nextCols, nextRows, opts = {}) => {
+    const res = store.resizeActiveRoom(nextCols, nextRows, opts);
+    if (!res.ok) {
+      if (res.unchanged) showStatusToast('Room is already that size (max 320×64).');
+      else if (res.error) showStatusToast(res.error);
+      return;
+    }
+    if (res.rowOffset) {
+      levelEditor.camY += res.rowOffset * TILE_SIZE * levelEditor.zoom;
+      levelEditor.clampCamera();
+    }
+    showStatusToast(`Room resized to ${res.cols}×${res.rows} (Ctrl+Z to undo)`);
+  };
+
+  document.getElementById('btn-expand-right').addEventListener('click', () => {
+    const room = store.getActiveRoom();
+    applyRoomResize(room.cols + 24, room.rows, { verticalAnchor: 'bottom', extendFloor: true });
+  });
+  document.getElementById('btn-expand-sky').addEventListener('click', () => {
+    const room = store.getActiveRoom();
+    applyRoomResize(room.cols, room.rows + 12, { verticalAnchor: 'bottom' });
+  });
+  document.getElementById('btn-expand-cave').addEventListener('click', () => {
+    const room = store.getActiveRoom();
+    applyRoomResize(room.cols, room.rows + 12, { verticalAnchor: 'top' });
+  });
+
+  const sizePresetSel = document.getElementById('room-size-preset');
+  sizePresetSel.addEventListener('change', () => {
+    const val = sizePresetSel.value;
+    if (!val) return;
+    const [w, h] = val.split('x').map(Number);
+    sizePresetSel.value = '';
+    if (w && h) {
+      applyRoomResize(w, h, { verticalAnchor: 'bottom', extendFloor: true });
+    }
+  });
+
+  const applyCustomSize = () => {
+    const w = Number(document.getElementById('input-room-cols').value);
+    const h = Number(document.getElementById('input-room-rows').value);
+    applyRoomResize(w, h, { verticalAnchor: 'bottom', extendFloor: true });
+  };
+  document.getElementById('btn-room-size-apply').addEventListener('click', applyCustomSize);
+  ['input-room-cols', 'input-room-rows'].forEach((id) => {
+    document.getElementById(id).addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyCustomSize();
+      }
+    });
+  });
+
   document.getElementById('btn-toggle-grid').addEventListener('click', (e) => {
     levelEditor.showGrid = !levelEditor.showGrid;
     e.currentTarget.classList.toggle('active', levelEditor.showGrid);
     e.currentTarget.setAttribute('aria-pressed', String(levelEditor.showGrid));
+  });
+  document.getElementById('btn-toggle-minimap').addEventListener('click', (e) => {
+    levelEditor.showMiniMap = !levelEditor.showMiniMap;
+    e.currentTarget.classList.toggle('active', levelEditor.showMiniMap);
+    e.currentTarget.setAttribute('aria-pressed', String(levelEditor.showMiniMap));
   });
   document.getElementById('btn-toggle-ghost').addEventListener('click', (e) => {
     levelEditor.showGhost = !levelEditor.showGhost;
@@ -1533,7 +1632,7 @@ function bindControls() {
   document.getElementById('btn-play-touch-toggle').addEventListener('click', toggleTouch);
   syncTouchPadVisibility();
 
-  // Starter templates & reset active room floor
+  // Starter templates & reset active room floor (preserving current room size!)
   document.getElementById('btn-load-template').addEventListener('click', () => {
     const tplId = document.getElementById('template-select').value;
     store.loadTemplate(tplId);
@@ -1542,7 +1641,7 @@ function bindControls() {
   document.getElementById('btn-clear-level').addEventListener('click', () => {
     store.pushHistory();
     const room = store.getActiveRoom();
-    const blankRoom = createBlankRoom(room.name, room.theme);
+    const blankRoom = createBlankRoom(room.name, room.theme, room.cols, room.rows);
     room.grid = blankRoom.grid;
     room.cols = blankRoom.cols;
     room.rows = blankRoom.rows;
@@ -1998,6 +2097,7 @@ buildFeelLab();
 buildEnemyDesigner();
 renderWorldStrip();
 bindControls();
+levelEditor.focusOnSpawn();
 window.addEventListener('hashchange', checkSharedHashOnUrl);
 checkSharedHashOnUrl();
 requestAnimationFrame(tick);

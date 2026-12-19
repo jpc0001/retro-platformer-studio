@@ -1,7 +1,9 @@
 import {
   DEFAULT_ENEMY_CONFIG,
   ENEMY_TILE_IDS,
+  MAX_COLS,
   MAX_ROOMS,
+  MAX_ROWS,
   PHYSICS_PRESETS,
   TILE_SIZE,
   TILES,
@@ -17,12 +19,10 @@ export const SHARE_HASH_PREFIX = '#play=v1.';
 export const SHARE_HASH_PREFIX_V2 = '#play=v2.';
 export const MAX_ENCODED_CHARS = 16000;
 export const MAX_COMPRESSED_BYTES = 12288;
-export const MAX_DECOMPRESSED_BYTES = 131072; // 128 KB hard streaming cap (zip-bomb protection)
+export const MAX_DECOMPRESSED_BYTES = 262144; // 256 KB hard streaming cap (zip-bomb protection)
 export const RECOMMENDED_URL_CHARS = 8000;
-export const MAX_ENEMIES_PER_LEVEL = 60;
+export const MAX_ENEMIES_PER_LEVEL = 120;
 
-const MAX_COLS = 256;
-const MAX_ROWS = 64;
 const WAVES = ['square', 'triangle', 'sawtooth', 'noise'];
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
