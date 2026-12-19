@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none';" />
   <title>Retro Platformer Studio — NES/SNES 2D Game Maker</title>
   <meta name="description" content="A no-code retro pixel-art 2D platformer studio inspired by NES/SNES Mario and Metroid. Paint custom sprites, design scrolling levels, tune physics, and playtest instantly." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f232e'/%3E%3Crect x='2' y='2' width='12' height='8' rx='1' fill='%23268b8c'/%3E%3Crect x='4' y='4' width='8' height='4' fill='%23ffd23f'/%3E%3Ccircle cx='5' cy='13' r='1.5' fill='%23e84138'/%3E%3Ccircle cx='11' cy='13' r='1.5' fill='%232ca36c'/%3E%3C/svg%3E" />
@@ -63,18 +64,42 @@
       </div>
 
       <div class="topbar-right">
+        <button id="btn-open-games" class="action-btn games-btn" title="Switch, clone, or create saved games">
+          <span aria-hidden="true">▤</span>
+          <span>My Games</span>
+          <span id="games-count-badge" class="count-badge">1</span>
+        </button>
+
+        <button id="btn-share-game" class="action-btn share-btn" title="Create a safe serverless share link for this game">
+          <span aria-hidden="true">↗</span>
+          <span>Share</span>
+        </button>
+
         <div class="action-group" aria-label="History">
           <button id="btn-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
           <button id="btn-redo" class="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
         </div>
 
         <div class="action-group" aria-label="Project File">
-          <button id="btn-save-json" class="action-btn" title="Download game project (.json)">Save</button>
-          <button id="btn-load-json" class="action-btn" title="Open a saved game (.json)">Load</button>
+          <button id="btn-save-json" class="action-btn" title="Download active game (.json)">Save</button>
+          <button id="btn-load-json" class="action-btn" title="Import a saved game (.json) into a new slot">Load</button>
           <input id="file-load-input" type="file" accept=".json,application/json" hidden />
         </div>
       </div>
     </header>
+
+    <!-- Read-Only Shared Game Sandbox Banner (shown only when opening a #play= link) -->
+    <div id="shared-banner" class="shared-banner hidden" role="region" aria-label="Shared Game Sandbox">
+      <div class="shared-banner-left">
+        <span class="shared-pill">SHARED PREVIEW</span>
+        <span id="shared-banner-title" class="shared-banner-title">Playing shared game</span>
+        <span class="shared-banner-note">Read-only sandbox — your saved games are untouched.</span>
+      </div>
+      <div class="shared-banner-actions">
+        <button id="btn-shared-save-copy" class="action-btn accent-teal">+ Save Copy to My Games</button>
+        <button id="btn-shared-exit" class="action-btn">Back to My Studio</button>
+      </div>
+    </div>
 
     <!-- Main Studio Workspace -->
     <main class="workspace">
@@ -406,6 +431,78 @@
         </div>
       </section>
     </main>
+
+    <!-- My Games Library Modal -->
+    <div id="games-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="games-modal-title">
+      <div class="modal-shell">
+        <div class="modal-header">
+          <div>
+            <h2 id="games-modal-title" class="modal-title">MY GAMES</h2>
+            <p class="modal-subtitle">Saved locally in this browser · Clone any game to remix it without changing the original.</p>
+          </div>
+          <button id="btn-close-games-modal" class="icon-btn" aria-label="Close My Games" title="Close (Esc)">✕</button>
+        </div>
+
+        <div class="modal-toolbar">
+          <div class="modal-toolbar-group">
+            <select id="modal-new-template" class="console-select" aria-label="Template for new game">
+              <option value="crateria">Crateria Kingdom</option>
+              <option value="cavern">Metroid Cavern</option>
+              <option value="skyrun">Sky Castle Run</option>
+              <option value="blank">Blank Canvas</option>
+            </select>
+            <button id="btn-modal-new-game" class="action-btn accent-teal">+ New Game</button>
+          </div>
+          <div class="modal-toolbar-group">
+            <button id="btn-modal-clone-active" class="action-btn" title="Make a copy of the game you are currently editing">⧉ Clone Current</button>
+            <button id="btn-modal-import-json" class="action-btn" title="Import a .json file as a new game slot">Import .json</button>
+          </div>
+        </div>
+
+        <div id="games-grid" class="games-grid" aria-label="Saved games list"></div>
+
+        <div class="modal-footer">
+          <span id="games-storage-stats" class="mono-readout storage-readout">1 / 40 slots · Saved in browser localStorage</span>
+          <span class="storage-tip">Tip: Use Export (.json) to back up games to Google Drive.</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Share Game Link Modal -->
+    <div id="share-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+      <div class="modal-shell share-modal-shell">
+        <div class="modal-header">
+          <div>
+            <h2 id="share-modal-title" class="modal-title">SHARE GAME LINK</h2>
+            <p id="share-modal-subtitle" class="modal-subtitle">100% serverless link — friends play in a safe read-only sandbox.</p>
+          </div>
+          <button id="btn-close-share-modal" class="icon-btn" aria-label="Close Share dialog" title="Close (Esc)">✕</button>
+        </div>
+
+        <div class="share-modal-body">
+          <div class="share-game-meta">
+            <strong id="share-game-name">Crateria Kingdom</strong>
+            <span id="share-link-stats" class="mono-readout storage-readout">Encoding...</span>
+          </div>
+
+          <div class="share-url-row">
+            <input id="share-url-input" class="share-url-input" type="text" readonly aria-label="Shareable game link" />
+            <button id="btn-copy-share-url" class="action-btn accent-teal">Copy Link</button>
+          </div>
+
+          <p id="share-warning-note" class="share-warning hidden"></p>
+
+          <div class="share-safety-box">
+            <strong>Safe by design:</strong> No scripts or servers involved. Opening this link plays the game strictly in memory and never modifies a friend's saved games unless they choose <em>Save Copy to My Games</em>.
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <span class="storage-tip">Want a permanent file backup too?</span>
+          <button id="btn-share-download-json" class="action-btn">Download .json</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Subtle Status Toast -->
     <div id="status-toast" class="status-toast hidden" role="status" aria-live="polite"></div>

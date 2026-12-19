@@ -9,8 +9,10 @@ import { createDefaultSprites } from './defaultSprites.js';
 import { getTemplateLevel } from './defaultLevels.js';
 import { createDefaultSounds } from './audio.js';
 
-const STORAGE_KEY = 'retro_platformer_studio_v1';
+const LEGACY_STORAGE_KEY = 'retro_platformer_studio_v1';
+const LIBRARY_STORAGE_KEY = 'retro_platformer_studio_library_v2';
 const MAX_HISTORY = 35;
+const MAX_SLOTS = 40;
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 const MAX_COLS = 256;
 const MAX_ROWS = 64;
@@ -19,6 +21,10 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 function clone(obj) {
   return JSON.parse(JSON.stringify(obj));
+}
+
+function generateSlotId() {
+  return `game_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 function clampNum(val, min, max, fallback) {
@@ -53,6 +59,25 @@ function sanitizeSpriteGrid(raw, fallback) {
   return out;
 }
 
+function makeCopyTitle(baseTitle, existingTitles) {
+  const taken = new Set(existingTitles.map((t) => t.toLowerCase()));
+  const stem = (baseTitle || 'Untitled').replace(/\s*\(Copy(?:\s+\d+)?\)$/i, '').trim() || 'Untitled';
+
+  const fit = (suffix) => {
+    const maxStem = Math.max(1, 32 - suffix.length);
+    return `${stem.slice(0, maxStem).trim()}${suffix}`;
+  };
+
+  let candidate = fit(' (Copy)');
+  if (!taken.has(candidate.toLowerCase())) return candidate;
+
+  for (let i = 2; i <= 99; i++) {
+    candidate = fit(` (Copy ${i})`);
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return fit(` (${Date.now().toString().slice(-3)})`);
+}
+
 export function createNewProject(templateId = 'crateria') {
   const tpl = getTemplateLevel(templateId);
   return {
@@ -70,10 +95,52 @@ export function createNewProject(templateId = 'crateria') {
 
 export class ProjectStore {
   constructor() {
-    this.project = this.loadAutosave() || createNewProject('crateria');
+    this.games = [];
+    this.activeId = null;
+    this.project = null;
     this.undoStack = [];
     this.redoStack = [];
     this.listeners = new Set();
+    this.lastStorageError = null;
+
+    this.initLibrary();
+  }
+
+  initLibrary() {
+    const loaded = this.loadLibraryFromStorage();
+    if (loaded && loaded.games.length > 0) {
+      this.games = loaded.games;
+      this.activeId = loaded.activeId;
+    } else {
+      // Seamlessly migrate single-slot v1 autosave if present
+      const migrated = this.loadLegacyAutosave();
+      const firstProject = migrated || createNewProject('crateria');
+      const firstSlot = {
+        id: generateSlotId(),
+        updatedAt: Date.now(),
+        project: firstProject,
+      };
+      this.games = [firstSlot];
+      this.activeId = firstSlot.id;
+      this.saveLibrary();
+    }
+    this.syncActiveProjectRef();
+  }
+
+  getActiveSlot() {
+    let slot = this.games.find((g) => g.id === this.activeId);
+    if (!slot && this.games.length > 0) {
+      slot = this.games[0];
+      this.activeId = slot.id;
+    }
+    return slot || null;
+  }
+
+  syncActiveProjectRef() {
+    const slot = this.getActiveSlot();
+    if (slot) {
+      this.project = slot.project;
+    }
   }
 
   onChange(fn) {
@@ -82,7 +149,12 @@ export class ProjectStore {
   }
 
   notify(reason = 'update') {
-    this.saveAutosave();
+    const slot = this.getActiveSlot();
+    if (slot) {
+      slot.project = this.project;
+      slot.updatedAt = Date.now();
+    }
+    this.saveLibrary();
     for (const fn of this.listeners) {
       fn(this.project, reason);
     }
@@ -93,6 +165,11 @@ export class ProjectStore {
     if (this.undoStack.length > MAX_HISTORY) {
       this.undoStack.shift();
     }
+    this.redoStack = [];
+  }
+
+  clearHistory() {
+    this.undoStack = [];
     this.redoStack = [];
   }
 
@@ -108,6 +185,8 @@ export class ProjectStore {
     if (!this.canUndo()) return false;
     this.redoStack.push(clone(this.project));
     this.project = this.undoStack.pop();
+    const slot = this.getActiveSlot();
+    if (slot) slot.project = this.project;
     this.notify('history');
     return true;
   }
@@ -116,8 +195,204 @@ export class ProjectStore {
     if (!this.canRedo()) return false;
     this.undoStack.push(clone(this.project));
     this.project = this.redoStack.pop();
+    const slot = this.getActiveSlot();
+    if (slot) slot.project = this.project;
     this.notify('history');
     return true;
+  }
+
+  // ===================== Multi-Slot Library Operations =====================
+
+  listGames() {
+    return this.games.map((slot) => ({
+      id: slot.id,
+      updatedAt: slot.updatedAt,
+      isActive: slot.id === this.activeId,
+      title: slot.project.title,
+      theme: slot.project.theme,
+      cols: slot.project.cols,
+      rows: slot.project.rows,
+      project: slot.project,
+    }));
+  }
+
+  getActiveId() {
+    return this.activeId;
+  }
+
+  getGameCount() {
+    return this.games.length;
+  }
+
+  getStorageStats() {
+    try {
+      const raw = localStorage.getItem(LIBRARY_STORAGE_KEY) || '';
+      const bytes = new Blob([raw]).size;
+      return {
+        count: this.games.length,
+        maxSlots: MAX_SLOTS,
+        bytes,
+        kb: Math.max(1, Math.round(bytes / 1024)),
+      };
+    } catch {
+      return { count: this.games.length, maxSlots: MAX_SLOTS, bytes: 0, kb: 0 };
+    }
+  }
+
+  switchGame(id) {
+    if (id === this.activeId) return false;
+    const target = this.games.find((g) => g.id === id);
+    if (!target) return false;
+
+    // Persist current active slot before switching
+    this.saveAutosave();
+    this.activeId = target.id;
+    this.project = target.project;
+    this.clearHistory();
+    this.saveLibrary();
+    for (const fn of this.listeners) {
+      fn(this.project, 'switch');
+    }
+    return true;
+  }
+
+  createGame(templateId = 'crateria', customTitle = null) {
+    if (this.games.length >= MAX_SLOTS) {
+      return { ok: false, error: `Library limit reached (${MAX_SLOTS} games). Delete or export an older game first.` };
+    }
+
+    const newProj = createNewProject(templateId);
+    if (typeof customTitle === 'string' && customTitle.trim()) {
+      newProj.title = customTitle.trim().slice(0, 32);
+    } else if (this.games.some((g) => g.project.title.toLowerCase() === newProj.title.toLowerCase())) {
+      const existing = this.games.map((g) => g.project.title);
+      newProj.title = makeCopyTitle(newProj.title, existing);
+    }
+
+    const slot = {
+      id: generateSlotId(),
+      updatedAt: Date.now(),
+      project: newProj,
+    };
+
+    this.games.unshift(slot);
+    const saved = this.saveLibrary();
+    if (!saved) {
+      this.games.shift();
+      return { ok: false, error: 'Browser storage is full. Export and delete an older game to free space.' };
+    }
+
+    this.activeId = slot.id;
+    this.project = slot.project;
+    this.clearHistory();
+    this.saveLibrary();
+    for (const fn of this.listeners) {
+      fn(this.project, 'switch');
+    }
+    return { ok: true, slot };
+  }
+
+  cloneGame(id, { switchToCopy = false } = {}) {
+    if (this.games.length >= MAX_SLOTS) {
+      return { ok: false, error: `Library limit reached (${MAX_SLOTS} games). Delete or export an older game first.` };
+    }
+
+    const idx = this.games.findIndex((g) => g.id === id);
+    if (idx === -1) return { ok: false, error: 'Game not found.' };
+
+    const source = this.games[idx];
+    const copiedProject = clone(source.project);
+    copiedProject.title = makeCopyTitle(
+      source.project.title,
+      this.games.map((g) => g.project.title)
+    );
+
+    const copySlot = {
+      id: generateSlotId(),
+      updatedAt: Date.now(),
+      project: copiedProject,
+    };
+
+    // Place clone directly after the source so it's easy to spot
+    this.games.splice(idx + 1, 0, copySlot);
+    const saved = this.saveLibrary();
+    if (!saved) {
+      this.games.splice(idx + 1, 1);
+      return { ok: false, error: 'Browser storage is full. Export and delete an older game to free space.' };
+    }
+
+    if (switchToCopy) {
+      this.activeId = copySlot.id;
+      this.project = copySlot.project;
+      this.clearHistory();
+      this.saveLibrary();
+    }
+
+    for (const fn of this.listeners) {
+      fn(this.project, switchToCopy ? 'switch' : 'library');
+    }
+    return { ok: true, slot: copySlot };
+  }
+
+  renameGame(id, rawTitle) {
+    const slot = this.games.find((g) => g.id === id);
+    if (!slot) return false;
+    const clean = (typeof rawTitle === 'string' ? rawTitle.trim() : '').slice(0, 32) || 'Untitled Game';
+    if (slot.project.title === clean) return false;
+
+    if (slot.id === this.activeId) {
+      this.pushHistory();
+      this.project.title = clean;
+      this.notify('title');
+      return true;
+    }
+
+    slot.project.title = clean;
+    slot.updatedAt = Date.now();
+    this.saveLibrary();
+    for (const fn of this.listeners) {
+      fn(this.project, 'library');
+    }
+    return true;
+  }
+
+  deleteGame(id) {
+    const idx = this.games.findIndex((g) => g.id === id);
+    if (idx === -1) return { ok: false };
+
+    const wasActive = id === this.activeId;
+    this.games.splice(idx, 1);
+
+    // Always keep at least one editable game slot
+    if (this.games.length === 0) {
+      const fresh = {
+        id: generateSlotId(),
+        updatedAt: Date.now(),
+        project: createNewProject('blank'),
+      };
+      this.games.push(fresh);
+      this.activeId = fresh.id;
+      this.project = fresh.project;
+      this.clearHistory();
+      this.saveLibrary();
+      for (const fn of this.listeners) {
+        fn(this.project, 'switch');
+      }
+      return { ok: true, replacedLast: true };
+    }
+
+    if (wasActive) {
+      const next = this.games[Math.min(idx, this.games.length - 1)];
+      this.activeId = next.id;
+      this.project = next.project;
+      this.clearHistory();
+    }
+
+    this.saveLibrary();
+    for (const fn of this.listeners) {
+      fn(this.project, wasActive ? 'switch' : 'library');
+    }
+    return { ok: true, replacedLast: false };
   }
 
   loadTemplate(templateId) {
@@ -131,17 +406,68 @@ export class ProjectStore {
     this.notify('template');
   }
 
+  // ===================== Persistence & Validation =====================
+
   saveAutosave() {
+    const slot = this.getActiveSlot();
+    if (slot) {
+      slot.project = this.project;
+      slot.updatedAt = Date.now();
+    }
+    return this.saveLibrary();
+  }
+
+  saveLibrary() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.project));
-    } catch {
-      // Ignore storage quota errors
+      const payload = {
+        version: 2,
+        activeId: this.activeId,
+        games: this.games,
+      };
+      localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(payload));
+      this.lastStorageError = null;
+      return true;
+    } catch (err) {
+      this.lastStorageError = err?.name || 'StorageError';
+      return false;
     }
   }
 
-  loadAutosave() {
+  loadLibraryFromStorage() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(LIBRARY_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.games)) {
+        return null;
+      }
+
+      const validGames = [];
+      const seenIds = new Set();
+      for (const entry of parsed.games.slice(0, MAX_SLOTS)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const hydrated = this.validateAndHydrate(entry.project);
+        if (!hydrated) continue;
+        let id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : generateSlotId();
+        if (seenIds.has(id)) id = generateSlotId();
+        seenIds.add(id);
+        const updatedAt = Number.isFinite(Number(entry.updatedAt)) ? Number(entry.updatedAt) : Date.now();
+        validGames.push({ id, updatedAt, project: hydrated });
+      }
+
+      if (validGames.length === 0) return null;
+      const activeId = validGames.some((g) => g.id === parsed.activeId)
+        ? parsed.activeId
+        : validGames[0].id;
+      return { activeId, games: validGames };
+    } catch {
+      return null;
+    }
+  }
+
+  loadLegacyAutosave() {
+    try {
+      const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       return this.validateAndHydrate(parsed);
@@ -189,7 +515,6 @@ export class ProjectStore {
       ? parsed.theme
       : base.theme;
 
-    // Whitelist and clamp physics fields
     const rawPhys = parsed.physics && typeof parsed.physics === 'object' ? parsed.physics : {};
     const physics = {
       runSpeed: clampNum(rawPhys.runSpeed, 90, 260, base.physics.runSpeed),
@@ -204,7 +529,6 @@ export class ProjectStore {
       airDash: rawPhys.airDash === undefined ? base.physics.airDash : Boolean(rawPhys.airDash),
     };
 
-    // Whitelist and strictly normalize all 16x16 sprites
     const rawSprites = parsed.sprites && typeof parsed.sprites === 'object' ? parsed.sprites : {};
     const sprites = {};
     for (const [key, fallbackGrid] of Object.entries(base.sprites)) {
@@ -213,7 +537,6 @@ export class ProjectStore {
         : clone(fallbackGrid);
     }
 
-    // Whitelist sounds and preserve canonical labels (prevents XSS / invalid Web Audio values)
     const rawSounds = parsed.sounds && typeof parsed.sounds === 'object' ? parsed.sounds : {};
     const sounds = {};
     for (const [key, fallbackSound] of Object.entries(base.sounds)) {
@@ -242,12 +565,15 @@ export class ProjectStore {
     };
   }
 
-  exportJson() {
-    const safeName = (this.project.title || 'retro-game')
+  exportJson(slotId = null) {
+    const slot = slotId ? this.games.find((g) => g.id === slotId) : this.getActiveSlot();
+    const proj = slot ? slot.project : this.project;
+    if (!proj) return;
+    const safeName = (proj.title || 'retro-game')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'retro-game';
-    const blob = new Blob([JSON.stringify(this.project, null, 2)], {
+    const blob = new Blob([JSON.stringify(proj, null, 2)], {
       type: 'application/json',
     });
     const url = URL.createObjectURL(blob);
@@ -260,9 +586,15 @@ export class ProjectStore {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  /**
+   * Imports a .json game non-destructively as a brand-new slot in the library and opens it.
+   */
   async importJsonFile(file) {
     if (!file || file.size > MAX_IMPORT_BYTES) {
       throw new Error('Project file is too large (max 2 MB).');
+    }
+    if (this.games.length >= MAX_SLOTS) {
+      throw new Error(`Library limit reached (${MAX_SLOTS} games). Delete an older game first.`);
     }
     const text = await file.text();
     const parsed = JSON.parse(text);
@@ -270,8 +602,64 @@ export class ProjectStore {
     if (!hydrated) {
       throw new Error('Invalid Retro Platformer Studio project file.');
     }
-    this.pushHistory();
-    this.project = hydrated;
-    this.notify('import');
+
+    const slot = {
+      id: generateSlotId(),
+      updatedAt: Date.now(),
+      project: hydrated,
+    };
+    this.games.unshift(slot);
+    const saved = this.saveLibrary();
+    if (!saved) {
+      this.games.shift();
+      throw new Error('Browser storage is full. Delete an older game first.');
+    }
+
+    this.activeId = slot.id;
+    this.project = slot.project;
+    this.clearHistory();
+    this.saveLibrary();
+    for (const fn of this.listeners) {
+      fn(this.project, 'import');
+    }
+    return slot;
+  }
+
+  /**
+   * Explicitly saves a validated in-memory shared game into a new library slot (user opt-in).
+   */
+  addSharedProject(sharedProject) {
+    if (this.games.length >= MAX_SLOTS) {
+      return { ok: false, error: `Library limit reached (${MAX_SLOTS} games). Delete an older game first.` };
+    }
+    const hydrated = this.validateAndHydrate(sharedProject);
+    if (!hydrated) {
+      return { ok: false, error: 'Shared game data is invalid.' };
+    }
+    const existing = this.games.map((g) => g.project.title);
+    if (existing.some((t) => t.toLowerCase() === hydrated.title.toLowerCase())) {
+      hydrated.title = makeCopyTitle(hydrated.title, existing);
+    }
+
+    const slot = {
+      id: generateSlotId(),
+      updatedAt: Date.now(),
+      project: hydrated,
+    };
+    this.games.unshift(slot);
+    const saved = this.saveLibrary();
+    if (!saved) {
+      this.games.shift();
+      return { ok: false, error: 'Browser storage is full. Export and delete an older game first.' };
+    }
+
+    this.activeId = slot.id;
+    this.project = slot.project;
+    this.clearHistory();
+    this.saveLibrary();
+    for (const fn of this.listeners) {
+      fn(this.project, 'switch');
+    }
+    return { ok: true, slot };
   }
 }
