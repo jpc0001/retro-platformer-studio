@@ -139,6 +139,8 @@ export class PlatformerEngine {
       shootPressed: false,
       dash: false,
       dashPressed: false,
+      spin: false,
+      spinPressed: false,
     };
   }
 
@@ -309,6 +311,15 @@ export class PlatformerEngine {
       airJumpsLeft: p.doubleJump ? 1 : 0,
       dashTimer: 0,
       dashCooldown: 0,
+      capeCharge: 0,
+      capeChargeGrace: 0,
+      capeFlying: false,
+      capeGliding: false,
+      capeFlightEnergy: 1,
+      capeSwoopCooldown: 0,
+      capeSpinTimer: 0,
+      capeSpinCooldown: 0,
+      capePrevBackHeld: false,
       shootCooldown: 0,
       shootAnimTimer: 0,
       warpCooldown: 0.4,
@@ -325,6 +336,7 @@ export class PlatformerEngine {
         doubleJump: !!p.doubleJump,
         wallJump: !!p.wallJump,
         airDash: !!p.airDash,
+        cape: !!p.cape,
       },
     };
 
@@ -397,6 +409,9 @@ export class PlatformerEngine {
     } else if (action === 'dash') {
       if (isDown && !this.input.dash) this.input.dashPressed = true;
       this.input.dash = isDown;
+    } else if (action === 'spin') {
+      if (isDown && !this.input.spin) this.input.spinPressed = true;
+      this.input.spin = isDown;
     } else if (action in this.input) {
       this.input[action] = isDown;
     }
@@ -493,6 +508,7 @@ export class PlatformerEngine {
     this.input.downPressed = false;
     this.input.shootPressed = false;
     this.input.dashPressed = false;
+    this.input.spinPressed = false;
   }
 
   updateCrumbleBlocks(dt) {
@@ -615,6 +631,9 @@ export class PlatformerEngine {
     pl.vx = 0;
     pl.vy = 0;
     pl.dashTimer = 0;
+    pl.capeFlying = false;
+    pl.capeGliding = false;
+    pl.capeCharge = 0;
     pl.onLadder = false;
     pl.warpCooldown = 0.75;
     this.camX = Math.max(0, pl.x - 160);
@@ -647,6 +666,9 @@ export class PlatformerEngine {
     if (pl.shootCooldown > 0) pl.shootCooldown = Math.max(0, pl.shootCooldown - dt);
     if (pl.shootAnimTimer > 0) pl.shootAnimTimer = Math.max(0, pl.shootAnimTimer - dt);
     if (pl.dashCooldown > 0) pl.dashCooldown = Math.max(0, pl.dashCooldown - dt);
+    if (pl.capeSwoopCooldown > 0) pl.capeSwoopCooldown = Math.max(0, pl.capeSwoopCooldown - dt);
+    if (pl.capeSpinTimer > 0) pl.capeSpinTimer = Math.max(0, pl.capeSpinTimer - dt);
+    if (pl.capeSpinCooldown > 0) pl.capeSpinCooldown = Math.max(0, pl.capeSpinCooldown - dt);
     if (pl.ladderCooldown > 0) pl.ladderCooldown = Math.max(0, pl.ladderCooldown - dt);
     if (pl.dropThroughTimer > 0) pl.dropThroughTimer = Math.max(0, pl.dropThroughTimer - dt);
     if (pl.warpCooldown > 0) pl.warpCooldown = Math.max(0, pl.warpCooldown - dt);
@@ -681,10 +703,14 @@ export class PlatformerEngine {
       if (nearLadder && this.input.up) {
         pl.onLadder = true;
         pl.dashTimer = 0;
+        pl.capeFlying = false;
+        pl.capeGliding = false;
         pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
       } else if ((nearLadder || ladderBelow) && this.input.down) {
         pl.onLadder = true;
         pl.dashTimer = 0;
+        pl.capeFlying = false;
+        pl.capeGliding = false;
         pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
         if (!nearLadder && ladderBelow) pl.y += 2;
       }
@@ -723,7 +749,8 @@ export class PlatformerEngine {
     }
 
     const moveDir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
-    if (moveDir !== 0) pl.facing = moveDir;
+    // Keep flight direction locked while actively soaring so pulling back swoops instead of flipping!
+    if (moveDir !== 0 && !pl.capeFlying) pl.facing = moveDir;
 
     if (!pl.onGround && !pl.onLadder) {
       const sensed = this.detectAdjacentWall(pl);
@@ -741,19 +768,77 @@ export class PlatformerEngine {
       pl.wallCoyoteTimer = 0;
     }
 
-    // Air Dash
+    // SNES Cape Feather: P-Meter Sprint Charge on Ground
+    if (pl.abilities.cape) {
+      if (pl.onGround && !pl.onLadder) {
+        pl.capeFlying = false;
+        pl.capeGliding = false;
+        pl.capeFlightEnergy = 1;
+        pl.capePrevBackHeld = false;
+        const sprinting = moveDir !== 0 && Math.abs(pl.vx) >= phys.runSpeed * 0.78;
+        if (sprinting) {
+          pl.capeCharge = Math.min(1, pl.capeCharge + dt * 1.45);
+          pl.capeChargeGrace = 0.35;
+          if (pl.capeCharge >= 0.96 && Math.random() < 0.32) {
+            this.particles.push({
+              x: pl.x + pl.w / 2 - pl.facing * 6,
+              y: pl.y + pl.h - 2,
+              vx: -pl.facing * 26,
+              vy: -14 - Math.random() * 18,
+              life: 0.2,
+              maxLife: 0.2,
+              color: '#ffd23f',
+              gravity: 0,
+              size: 2,
+            });
+          }
+        } else {
+          pl.capeChargeGrace = Math.max(0, pl.capeChargeGrace - dt);
+          if (pl.capeChargeGrace <= 0) {
+            pl.capeCharge = Math.max(0, pl.capeCharge - dt * 1.65);
+          }
+        }
+      } else if (!pl.capeFlying) {
+        pl.capeCharge = Math.max(0, pl.capeCharge - dt * 0.55);
+      }
+    } else {
+      pl.capeCharge = 0;
+      pl.capeFlying = false;
+      pl.capeGliding = false;
+    }
+
+    // SNES Cape Spin (KeyC, touch SPIN, or Shift/K when Cape is active)
+    const wantsCapeSpin =
+      pl.abilities.cape &&
+      pl.capeSpinCooldown <= 0 &&
+      (this.input.spinPressed || (this.input.dashPressed && !pl.abilities.airDash));
+    if (wantsCapeSpin) {
+      this.triggerCapeSpin();
+    }
+
+    // Air Dash (if Cape is also unlocked, dashing triggers a Golden Cape Dash Spin!)
     if (this.input.dashPressed && pl.abilities.airDash && pl.dashCooldown <= 0) {
       pl.dashTimer = 0.14;
       pl.dashCooldown = 0.55;
       pl.vx = pl.facing * phys.runSpeed * 2.35;
       pl.vy = 0;
       pl.onLadder = false;
+      pl.capeFlying = false;
+      pl.capeGliding = false;
       pl.jumpCuttable = false;
       pl.squashX = 1.32;
       pl.squashY = 0.72;
-      this.sfx('spring');
-      this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h / 2, '#ffd23f', 9, 95, 40, 3);
+      if (pl.abilities.cape && pl.capeSpinCooldown <= 0) {
+        this.triggerCapeSpin();
+      } else {
+        this.sfx('spring');
+        this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h / 2, '#ffd23f', 9, 95, 40, 3);
+      }
     }
+
+    const upActsAsJump = !nearLadder && !pl.onLadder;
+    const wantsJumpPress = this.input.jumpPressed || (upActsAsJump && this.input.upPressed);
+    const holdingJump = this.input.jump || (upActsAsJump && this.input.up);
 
     if (pl.dashTimer > 0) {
       pl.dashTimer = Math.max(0, pl.dashTimer - dt);
@@ -773,9 +858,17 @@ export class PlatformerEngine {
       const airFactor = pl.onGround ? 1 : phys.airControl / 100;
       const accel = (pl.onIce ? 340 : 1250) * airFactor;
       const decel = (pl.onIce ? 160 : 1350) * airFactor;
-      const targetVx = moveDir * phys.runSpeed;
+      const runBonus = pl.abilities.cape && pl.capeCharge >= 0.9 ? 1.12 : 1;
+      const targetVx = moveDir * phys.runSpeed * runBonus;
 
-      if (moveDir !== 0) {
+      if (pl.capeFlying && holdingJump && !pl.onGround && !pl.onLadder) {
+        // Maintain brisk forward SNES soaring momentum while allowing diving/pull-back swoops
+        const pressingBack = (pl.facing > 0 && this.input.left) || (pl.facing < 0 && this.input.right);
+        const pressingForward = (pl.facing > 0 && this.input.right) || (pl.facing < 0 && this.input.left);
+        const minCruise = phys.runSpeed * (pressingBack ? 0.65 : pressingForward ? 1.2 : 0.95);
+        const cruiseTarget = pl.facing * minCruise;
+        pl.vx += (cruiseTarget - pl.vx) * Math.min(1, dt * 6);
+      } else if (moveDir !== 0) {
         if (pl.vx < targetVx) pl.vx = Math.min(targetVx, pl.vx + accel * dt);
         else if (pl.vx > targetVx) pl.vx = Math.max(targetVx, pl.vx - accel * dt);
       } else {
@@ -785,7 +878,63 @@ export class PlatformerEngine {
 
       if (pl.onLadder) {
         pl.vy = ((this.input.down ? 1 : 0) - (this.input.up ? 1 : 0)) * 95;
+      } else if (pl.abilities.cape && !pl.onGround && holdingJump && (pl.capeFlying || pl.vy > 18)) {
+        // SNES Cape Gliding & Rhythmic Swoop Flight!
+        pl.capeGliding = true;
+        if (pl.capeFlying) {
+          const pressingBack = (pl.facing > 0 && this.input.left) || (pl.facing < 0 && this.input.right);
+          const pressingForward = (pl.facing > 0 && this.input.right) || (pl.facing < 0 && this.input.left);
+          const diving = this.input.down || pressingForward;
+
+          // Pull back (opposite flight dir) or tap Up to SWOOP UPWARD SNES-style!
+          if (
+            ((pressingBack && !pl.capePrevBackHeld) || this.input.upPressed) &&
+            pl.capeSwoopCooldown <= 0 &&
+            pl.capeFlightEnergy > 0.12
+          ) {
+            pl.vy = -Math.max(198, phys.jumpPower * 0.62);
+            pl.capeSwoopCooldown = 0.30;
+            pl.capeFlightEnergy = Math.max(0, pl.capeFlightEnergy - 0.16);
+            pl.squashX = 1.2;
+            pl.squashY = 0.84;
+            this.sfx('cape');
+            this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h, '#ffd23f', 7, 80, 60, 2);
+          }
+          pl.capePrevBackHeld = pressingBack;
+
+          if (diving && pl.vy >= 0) {
+            pl.vy = Math.min(pl.vy + phys.gravity * 0.72 * dt, 220);
+            if (pl.vy > 105) {
+              pl.capeFlightEnergy = Math.min(1, pl.capeFlightEnergy + dt * 0.9);
+            }
+          } else {
+            const glideGrav = pl.vy < 0 ? phys.gravity * 0.62 : phys.gravity * 0.28;
+            pl.vy = Math.min(pl.vy + glideGrav * dt, 68);
+          }
+
+          if (Math.random() < 0.25) {
+            this.particles.push({
+              x: pl.x + pl.w / 2 - pl.facing * 7,
+              y: pl.y + pl.h / 2,
+              vx: -pl.facing * 30,
+              vy: (Math.random() - 0.5) * 14,
+              life: 0.22,
+              maxLife: 0.22,
+              color: '#fff4a3',
+              gravity: 0,
+              size: 2,
+            });
+          }
+        } else {
+          // Gentle Cape Glide from any regular jump while holding Jump!
+          pl.vy = Math.min(pl.vy + phys.gravity * 0.34 * dt, 62);
+        }
       } else {
+        pl.capeGliding = false;
+        if (!holdingJump) {
+          pl.capeFlying = false;
+          pl.capePrevBackHeld = false;
+        }
         let grav = phys.gravity;
         if (pl.abilities.wallJump && pl.wallDir !== 0 && !pl.onGround && pl.vy > 0 && moveDir === pl.wallDir) {
           pl.vy = Math.min(pl.vy + grav * 0.35 * dt, 78);
@@ -802,10 +951,6 @@ export class PlatformerEngine {
       pl.coyoteTimer = Math.max(0, pl.coyoteTimer - dt);
     }
 
-    const upActsAsJump = !nearLadder && !pl.onLadder;
-    const wantsJumpPress = this.input.jumpPressed || (upActsAsJump && this.input.upPressed);
-    const holdingJump = this.input.jump || (upActsAsJump && this.input.up);
-
     if (wantsJumpPress) {
       pl.jumpBufferTimer = 0.11;
     } else {
@@ -815,23 +960,37 @@ export class PlatformerEngine {
     if (pl.jumpBufferTimer > 0) {
       if (pl.coyoteTimer > 0 || pl.onLadder) {
         if (pl.onLadder) pl.ladderCooldown = 0.2;
-        pl.vy = -phys.jumpPower;
+        const capeTakeoff = !pl.onLadder && pl.abilities.cape && pl.capeCharge >= 0.85;
+        pl.vy = capeTakeoff ? -phys.jumpPower * 1.24 : -phys.jumpPower;
         pl.onGround = false;
         pl.onLadder = false;
         pl.dashTimer = 0;
         pl.coyoteTimer = 0;
         pl.jumpBufferTimer = 0;
-        pl.jumpCuttable = true;
-        pl.squashX = 0.78;
-        pl.squashY = 1.24;
-        this.sfx('jump');
-        this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h, '#e6e2d8', 5, 55, 160, 2);
+        pl.jumpCuttable = !capeTakeoff;
+        pl.squashX = capeTakeoff ? 0.72 : 0.78;
+        pl.squashY = capeTakeoff ? 1.32 : 1.24;
+
+        if (capeTakeoff) {
+          pl.capeFlying = true;
+          pl.capeGliding = true;
+          pl.capeFlightEnergy = 1;
+          pl.capeSpinTimer = 0.22;
+          pl.vx = pl.facing * Math.max(Math.abs(pl.vx), phys.runSpeed * 1.18);
+          this.sfx('cape');
+          this.onHaptic([10, 22, 14]);
+          this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h, '#ffd23f', 14, 110, 120, 3);
+        } else {
+          this.sfx('jump');
+          this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h, '#e6e2d8', 5, 55, 160, 2);
+        }
       } else if (pl.abilities.wallJump && pl.wallCoyoteDir !== 0) {
         const kickDir = -pl.wallCoyoteDir;
         pl.vy = -phys.jumpPower * 0.94;
         pl.vx = kickDir * phys.runSpeed * 1.15;
         pl.facing = kickDir;
         pl.dashTimer = 0;
+        pl.capeFlying = false;
         pl.wallCoyoteTimer = 0;
         pl.wallCoyoteDir = 0;
         pl.jumpBufferTimer = 0;
@@ -1043,6 +1202,59 @@ export class PlatformerEngine {
     this.spawnParticles(c * TILE_SIZE + 8, r * TILE_SIZE + 8, '#8ea2b8', 12, 130, 380, 3);
   }
 
+  triggerCapeSpin() {
+    const pl = this.player;
+    pl.capeSpinTimer = 0.24;
+    pl.capeSpinCooldown = 0.36;
+    if (!pl.onGround && pl.vy > 25) {
+      pl.vy = Math.min(pl.vy, 25); // classic SNES mid-air cape spin hover stall!
+    }
+    pl.squashX = 1.24;
+    pl.squashY = 0.84;
+    this.sfx('cape');
+    this.onHaptic(10);
+
+    const cx = pl.x + pl.w / 2;
+    const cy = pl.y + pl.h / 2;
+    this.spawnParticles(cx, cy, '#ffd23f', 10, 105, 40, 3);
+
+    // Hit nearby enemies within golden cape sweep radius
+    const spinBox = { x: pl.x - 14, y: pl.y - 4, w: pl.w + 28, h: pl.h + 8 };
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (this.aabb(spinBox, e) && (e.stompable || e.blastable)) {
+        const pushDir = e.x + e.w / 2 >= cx ? 1 : -1;
+        e.vx = pushDir * Math.max(Math.abs(e.vx), 90);
+        e.vy = -120;
+        this.damageEnemy(e, 1);
+      }
+    }
+
+    // Deflect / destroy nearby enemy plasma bolts
+    for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+      const orb = this.enemyProjectiles[i];
+      if (this.aabb(spinBox, orb)) {
+        this.spawnParticles(orb.x + orb.w / 2, orb.y + orb.h / 2, '#ffd23f', 8, 95, 60, 2);
+        this.enemyProjectiles.splice(i, 1);
+      }
+    }
+
+    // Bump adjacent ? blocks, cracked blocks, and switches to the left & right!
+    const midR = Math.floor(cy / TILE_SIZE);
+    const leftC = Math.floor((pl.x - 10) / TILE_SIZE);
+    const rightC = Math.floor((pl.x + pl.w + 10) / TILE_SIZE);
+    for (const col of [leftC, rightC]) {
+      const t = this.tileAt(col, midR);
+      if (t === TILES.QUESTION || t === TILES.CRACKED) {
+        this.bonkBlock(col, midR, t);
+      } else if (t === TILES.SWITCH) {
+        this.activateSwitch(col, midR);
+      } else if (t === TILES.LOCKED_DOOR && !this.wiredTargets.has(`${col},${midR}`)) {
+        this.openDoorStack(col, midR, TILES.LOCKED_DOOR);
+      }
+    }
+  }
+
   checkPlayerTriggers(pl) {
     const leftC = Math.floor(pl.x / TILE_SIZE);
     const rightC = Math.floor((pl.x + pl.w - 0.1) / TILE_SIZE);
@@ -1133,6 +1345,15 @@ export class PlatformerEngine {
           this.spawnParticles(cx, cy, '#ff8c42', 16, 110, 80, 3);
           this.onAbilityChange(pl.abilities, true);
           this.onPickup('SPEED DASH CORE!', 'Tap DASH (or Shift / K) to burst across gaps');
+        } else if (t === TILES.POWER_CAPE) {
+          this.grid[r][c] = TILES.EMPTY;
+          pl.abilities.cape = true;
+          pl.capeFlightEnergy = 1;
+          this.sfx('powerup');
+          this.onHaptic([14, 28, 18]);
+          this.spawnParticles(cx, cy, '#ffd23f', 18, 120, 80, 3);
+          this.onAbilityChange(pl.abilities, true);
+          this.onPickup('CAPE FEATHER!', 'Sprint & Jump to SOAR · Hold Jump to Glide · Pull Back to Swoop · C to Spin');
         } else if (t === TILES.SPRING && pl.vy >= -20) {
           pl.vy = -this.project.physics.jumpPower * 1.48;
           pl.onGround = false;
@@ -1141,6 +1362,11 @@ export class PlatformerEngine {
           pl.coyoteTimer = 0;
           pl.jumpCuttable = false;
           pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
+          if (pl.abilities.cape && (this.input.jump || this.input.up)) {
+            pl.capeFlying = true;
+            pl.capeGliding = true;
+            pl.capeFlightEnergy = 1;
+          }
           pl.squashX = 0.72;
           pl.squashY = 1.32;
           this.springAnim.set(key, 0.2);
@@ -1199,6 +1425,10 @@ export class PlatformerEngine {
       pl.wallCoyoteTimer = 0;
       pl.ladderCooldown = 0;
       pl.dropThroughTimer = 0;
+      pl.capeFlying = false;
+      pl.capeGliding = false;
+      pl.capeCharge = 0;
+      pl.capeFlightEnergy = 1;
       pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
       this.enemyProjectiles = [];
       this.snapCameraOnNextRender = true;
@@ -1710,7 +1940,22 @@ export class PlatformerEngine {
         ctx.save();
         ctx.translate(Math.floor(pl.x + pl.w / 2), Math.floor(pl.y + pl.h));
         ctx.scale(pl.facing * pl.squashX, pl.squashY);
+
+        // Dynamic flowing SNES Golden Cape behind hero (works with any custom Hero pixel art!)
+        if (pl.abilities.cape) {
+          this.renderHeroCape(ctx, pl);
+        }
+
         ctx.drawImage(heroSpr, -TILE_SIZE / 2, -TILE_SIZE);
+
+        // Golden Cape Spin swoosh overlay
+        if (pl.capeSpinTimer > 0) {
+          const spinPct = pl.capeSpinTimer / 0.24;
+          ctx.fillStyle = `rgba(255, 210, 63, ${(0.45 + spinPct * 0.45).toFixed(2)})`;
+          ctx.fillRect(-15, -10, 30, 4);
+          ctx.fillStyle = `rgba(255, 249, 214, ${(spinPct * 0.85).toFixed(2)})`;
+          ctx.fillRect(-13, -9, 26, 2);
+        }
         ctx.restore();
       }
     }
@@ -1738,6 +1983,50 @@ export class PlatformerEngine {
     }
 
     this.renderHud(ctx, viewW, viewH);
+  }
+
+  renderHeroCape(ctx, pl) {
+    const wave = Math.sin(this.time * (pl.capeGliding || pl.capeCharge > 0.7 ? 20 : 9));
+    const speedRatio = Math.min(1, Math.abs(pl.vx) / Math.max(60, this.project.physics.runSpeed));
+
+    ctx.save();
+    ctx.beginPath();
+    if (pl.capeGliding || pl.capeFlying) {
+      // Billowing SNES glider cape arching behind & above hero's shoulders!
+      const lift = pl.capeFlying ? -17 + wave * 2.5 : -14 + wave * 1.8;
+      const tailX = pl.capeFlying ? -16 : -13;
+      ctx.moveTo(-2, -10);
+      ctx.quadraticCurveTo(-9, lift, tailX, -11 + wave * 2.5);
+      ctx.lineTo(tailX + 2, -4 + wave * 1.5);
+      ctx.quadraticCurveTo(-8, -5, -2, -4);
+      ctx.closePath();
+    } else if (speedRatio > 0.25) {
+      // Streaming flutter cape behind running hero (longer as P-Meter charges!)
+      const len = 8 + speedRatio * 5 + pl.capeCharge * 3;
+      ctx.moveTo(-2, -10);
+      ctx.lineTo(-2 - len, -10 + wave * 2.2);
+      ctx.lineTo(-1 - len, -4 + wave * 1.6);
+      ctx.lineTo(-2, -3);
+      ctx.closePath();
+    } else {
+      // Classic draped yellow cape while standing idle
+      ctx.moveTo(-2, -10);
+      ctx.lineTo(-7, -9);
+      ctx.lineTo(-8, -2 + wave * 0.5);
+      ctx.lineTo(-2, -2);
+      ctx.closePath();
+    }
+
+    ctx.fillStyle = pl.capeFlying ? '#fff078' : '#ffd23f';
+    ctx.fill();
+    ctx.strokeStyle = '#9c5210';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Inner warm orange cape fold
+    ctx.fillStyle = '#ff8c42';
+    ctx.fillRect(-5, -8, 3, 4);
+    ctx.restore();
   }
 
   renderSignBubble(ctx, x, y, text, viewW) {
@@ -1807,6 +2096,7 @@ export class PlatformerEngine {
       case TILES.POWER_BLASTER: return 'power_blaster';
       case TILES.POWER_DOUBLEJUMP: return 'power_doublejump';
       case TILES.POWER_DASH: return 'power_dash';
+      case TILES.POWER_CAPE: return 'power_cape';
       default: return null;
     }
   }
@@ -1884,9 +2174,37 @@ export class PlatformerEngine {
       ctx.fillText(keyStr, kx + iconSize + 3, textY);
     }
 
+    // SNES Cape P-Meter Flight Gauge (shown below left HUD when charging or soaring!)
+    if (pl.abilities.cape && (pl.capeCharge > 0.04 || pl.capeFlying || pl.capeGliding)) {
+      const py = pad + pillH + 6;
+      const pw = compact ? 112 : 134;
+      const ph = 22;
+      const fillVal = pl.capeFlying ? pl.capeFlightEnergy : pl.capeCharge;
+      const isFull = pl.capeFlying || pl.capeCharge >= 0.85;
+      const flash = isFull && Math.floor(this.time * 12) % 2 === 0;
+
+      ctx.fillStyle = 'rgba(15, 18, 26, 0.84)';
+      ctx.beginPath();
+      ctx.roundRect(pad, py, pw, ph, 6);
+      ctx.fill();
+
+      const segs = 6;
+      const segW = compact ? 11 : 13;
+      for (let i = 0; i < segs; i++) {
+        const lit = fillVal >= (i + 1) / segs - 0.06;
+        ctx.fillStyle = lit ? (flash ? '#fff9d6' : '#ffd23f') : '#2a3040';
+        ctx.fillRect(pad + 8 + i * (segW + 2), py + 6, segW, 10);
+      }
+
+      ctx.font = '700 10px "Silkscreen", monospace';
+      ctx.fillStyle = isFull ? (flash ? '#fff9d6' : '#ffd23f') : '#7b8498';
+      ctx.fillText('P', pad + pw - 17, py + 15);
+    }
+
     // Right HUD pill: Active Abilities (full width) + Timer
     const badges = [];
     if (!compact) {
+      if (pl.abilities.cape) badges.push('CAPE');
       if (pl.abilities.blaster) badges.push('BLASTER');
       if (pl.abilities.doubleJump) badges.push('2xJUMP');
       if (pl.abilities.airDash) badges.push('DASH');

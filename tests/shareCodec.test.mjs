@@ -85,11 +85,13 @@ test('round-trips big premade levels (Mario Marathon 200Ã—22, Brinstar Tower 80Ã
   }
 });
 
-test('round-trips custom hero sprite, enemyConfig, physics, and 8-bit sounds accurately', async () => {
+test('round-trips custom hero sprite, cape physics, enemyConfig, and 8-bit sounds accurately', async () => {
   const orig = createNewProject('cavern');
   orig.title = 'Samus Secret Boss';
   orig.physics.airDash = true;
+  orig.physics.cape = true;
   orig.physics.maxHp = 6;
+  orig.rooms[0].grid[22][5] = TILES.POWER_CAPE;
   orig.enemyConfig.boss.hp = 12;
   orig.enemyConfig.boss.stompable = false;
   orig.enemyConfig.chaser.speed = 92;
@@ -97,15 +99,18 @@ test('round-trips custom hero sprite, enemyConfig, physics, and 8-bit sounds acc
   orig.sprites.hero_shoot[15][15] = '#ff1122';
   orig.sounds.jump.wave = 'triangle';
   orig.sounds.jump.pitch = 420;
+  orig.sounds.cape.endPitch = 780;
 
   const { hash, stats } = await encodeSharedGame(orig);
   assert.equal(stats.customSpriteCount, 1);
-  assert.equal(stats.customSoundCount, 1);
+  assert.equal(stats.customSoundCount, 2);
 
   const { project } = await decodeSharedHash(hash);
   assert.equal(project.title, 'Samus Secret Boss');
   assert.equal(project.physics.airDash, true);
+  assert.equal(project.physics.cape, true);
   assert.equal(project.physics.maxHp, 6);
+  assert.equal(project.rooms[0].grid[22][5], TILES.POWER_CAPE);
   assert.equal(project.enemyConfig.boss.hp, 12);
   assert.equal(project.enemyConfig.boss.stompable, false);
   assert.equal(project.enemyConfig.chaser.speed, 92);
@@ -114,6 +119,8 @@ test('round-trips custom hero sprite, enemyConfig, physics, and 8-bit sounds acc
   assert.equal(project.sounds.jump.wave, 'triangle');
   assert.equal(project.sounds.jump.pitch, 420);
   assert.equal(project.sounds.jump.label, 'Jump');
+  assert.equal(project.sounds.cape.endPitch, 780);
+  assert.equal(project.sounds.cape.label, 'Cape Swoop');
 });
 
 test('BACKWARDS COMPAT: decodes legacy Phase 1 #play=v1. share links into valid multi-room projects', async () => {

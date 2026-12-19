@@ -8,6 +8,7 @@ export function createDefaultSounds() {
     break:   { label: 'Block Break',    wave: 'noise',    pitch: 240, endPitch: 80,   duration: 0.16 },
     stomp:   { label: 'Enemy Stomp',    wave: 'triangle', pitch: 380, endPitch: 120,  duration: 0.12 },
     spring:  { label: 'Spring Boing',   wave: 'triangle', pitch: 220, endPitch: 860,  duration: 0.22 },
+    cape:    { label: 'Cape Swoop',     wave: 'triangle', pitch: 260, endPitch: 640,  duration: 0.19 },
     door:    { label: 'Switch / Door',  wave: 'square',   pitch: 520, endPitch: 780,  duration: 0.18 },
     powerup: { label: 'Power-Up',       wave: 'square',   pitch: 440, endPitch: 990,  duration: 0.34 },
     hurt:    { label: 'Hurt',           wave: 'sawtooth', pitch: 260, endPitch: 90,   duration: 0.22 },

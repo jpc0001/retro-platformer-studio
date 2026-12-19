@@ -66,6 +66,7 @@ const heldActionKeys = {
   jump: new Set(),
   shoot: new Set(),
   dash: new Set(),
+  spin: new Set(),
 };
 
 // DOM refs
@@ -870,7 +871,7 @@ function buildFeelLab() {
     });
   }
 
-  const toggles = ['stomp', 'blaster', 'doubleJump', 'wallJump', 'airDash'];
+  const toggles = ['stomp', 'cape', 'blaster', 'doubleJump', 'wallJump', 'airDash'];
   for (const key of toggles) {
     const input = document.getElementById(`toggle-${key}`);
     input.addEventListener('change', () => {
@@ -898,7 +899,7 @@ function syncFeelLabUI() {
   setSlider('airControl', '%');
   setSlider('maxHp');
 
-  for (const k of ['stomp', 'blaster', 'doubleJump', 'wallJump', 'airDash']) {
+  for (const k of ['stomp', 'cape', 'blaster', 'doubleJump', 'wallJump', 'airDash']) {
     const el = document.getElementById(`toggle-${k}`);
     if (el) el.checked = !!phys[k];
   }
@@ -1923,6 +1924,8 @@ function mapKeyToAction(code) {
     case 'ShiftRight':
     case 'KeyK':
       return 'dash';
+    case 'KeyC':
+      return 'spin';
     default:
       return null;
   }

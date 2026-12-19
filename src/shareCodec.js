@@ -585,6 +585,7 @@ export async function decodeSharedHash(hashOrUrl) {
     doubleJump: Object.hasOwn(rawPhys, 'doubleJump') ? Boolean(rawPhys.doubleJump) : DEFAULT_PHYSICS.doubleJump,
     wallJump: Object.hasOwn(rawPhys, 'wallJump') ? Boolean(rawPhys.wallJump) : DEFAULT_PHYSICS.wallJump,
     airDash: Object.hasOwn(rawPhys, 'airDash') ? Boolean(rawPhys.airDash) : DEFAULT_PHYSICS.airDash,
+    cape: Object.hasOwn(rawPhys, 'cape') ? Boolean(rawPhys.cape) : DEFAULT_PHYSICS.cape,
   };
 
   const enemyConfig = createDefaultEnemyConfig();
