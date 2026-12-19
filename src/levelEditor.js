@@ -2,7 +2,17 @@ import { TILE_SIZE, TILES, TILE_BY_ID } from './constants.js';
 import { drawWorldBackground } from './engine.js';
 
 export class LevelEditor {
-  constructor({ canvas, store, spriteRenderer, onSelectTile, onHoverCoord, onToolChange, onZoomChange }) {
+  constructor({
+    canvas,
+    store,
+    spriteRenderer,
+    onSelectTile,
+    onHoverCoord,
+    onToolChange,
+    onZoomChange,
+    onInspectContraption,
+    onToast,
+  }) {
     this.canvas = canvas;
     this.store = store;
     this.spriteRenderer = spriteRenderer;
@@ -10,6 +20,8 @@ export class LevelEditor {
     this.onHoverCoord = onHoverCoord || (() => {});
     this.onToolChange = onToolChange || (() => {});
     this.onZoomChange = onZoomChange || (() => {});
+    this.onInspectContraption = onInspectContraption || (() => {});
+    this.onToast = onToast || (() => {});
 
     this.tool = 'paint';
     this.selectedTile = TILES.GRASS;
@@ -28,12 +40,25 @@ export class LevelEditor {
     this.hoverCell = null;
     this.historyPushedForStroke = false;
 
+    // Phase 2 Visual Wiring & Contraption Inspector state
+    this.pendingLinkFrom = null; // { type: 'switch'|'platform'|'sign'|'warp', c, r, key }
+    this.hintedContraptions = new Set();
+
     this.bindEvents();
   }
 
   setTool(tool) {
     this.tool = tool;
+    if (tool !== 'link' && this.pendingLinkFrom) {
+      this.clearLinkSelection();
+    }
     this.updateCursor();
+  }
+
+  clearLinkSelection() {
+    if (!this.pendingLinkFrom) return;
+    this.pendingLinkFrom = null;
+    this.onInspectContraption(null);
   }
 
   setSelectedTile(tileId) {
@@ -90,6 +115,7 @@ export class LevelEditor {
     } else {
       this.canvas.classList.remove('pan-cursor');
     }
+    this.canvas.classList.toggle('link-cursor', this.tool === 'link' && !this.spacePanning);
   }
 
   clampCamera() {
@@ -153,6 +179,11 @@ export class LevelEditor {
 
       if (this.tool === 'pick' && e.button === 0 && !this.spacePanning) {
         this.pickTile(pos.c, pos.r);
+        return;
+      }
+
+      if (this.tool === 'link' && e.button === 0 && !this.spacePanning) {
+        this.handleLinkClick(pos.c, pos.r);
         return;
       }
 
@@ -236,6 +267,89 @@ export class LevelEditor {
     });
   }
 
+  handleLinkClick(c, r) {
+    const p = this.store.project;
+    if (r < 0 || r >= p.rows || c < 0 || c >= p.cols) return;
+
+    const room = this.store.getActiveRoom();
+    const contraptions = room.contraptions;
+    const tile = p.grid[r][c];
+    const key = `${c},${r}`;
+
+    // If a Switch is currently selected, clicking a Gate or Moving Platform toggles a wire!
+    if (this.pendingLinkFrom && this.pendingLinkFrom.type === 'switch') {
+      if (this.pendingLinkFrom.key === key) {
+        this.clearLinkSelection();
+        return;
+      }
+      if (tile === TILES.LOCKED_DOOR || tile === TILES.MOVING_PLATFORM) {
+        this.store.pushHistory();
+        const existingIdx = contraptions.wires.findIndex(
+          (w) => w.from === this.pendingLinkFrom.key && w.to === key
+        );
+        if (existingIdx >= 0) {
+          contraptions.wires.splice(existingIdx, 1);
+          this.onToast('Disconnected wire');
+        } else {
+          contraptions.wires.push({ from: this.pendingLinkFrom.key, to: key });
+          this.onToast(
+            tile === TILES.LOCKED_DOOR
+              ? 'Wired Switch → Blast Gate!'
+              : 'Wired Switch → Moving Platform!'
+          );
+        }
+        this.store.notify('level-edit');
+        this.onInspectContraption({ ...this.pendingLinkFrom });
+        return;
+      }
+    }
+
+    // If a Moving Platform is currently selected, clicking any other cell sets its destination!
+    if (this.pendingLinkFrom && this.pendingLinkFrom.type === 'platform') {
+      if (this.pendingLinkFrom.key === key) {
+        this.clearLinkSelection();
+        return;
+      }
+      this.store.pushHistory();
+      const prev = contraptions.platforms[this.pendingLinkFrom.key] || { speed: 48 };
+      const clampedEndC = Math.max(0, Math.min(p.cols - 2, c));
+      contraptions.platforms[this.pendingLinkFrom.key] = {
+        endC: clampedEndC,
+        endR: r,
+        speed: prev.speed || 48,
+      };
+      this.store.notify('level-edit');
+      this.onToast(`Moving Platform path set to (${clampedEndC}, ${r})!`);
+      this.onInspectContraption({ ...this.pendingLinkFrom });
+      return;
+    }
+
+    // Otherwise select a configurable contraption at (c, r)
+    if (tile === TILES.SWITCH) {
+      this.pendingLinkFrom = { type: 'switch', c, r, key };
+      this.onInspectContraption({ ...this.pendingLinkFrom });
+    } else if (tile === TILES.MOVING_PLATFORM) {
+      if (!contraptions.platforms[key]) {
+        contraptions.platforms[key] = {
+          endC: Math.min(p.cols - 2, c + 4),
+          endR: r,
+          speed: 48,
+        };
+      }
+      this.pendingLinkFrom = { type: 'platform', c, r, key };
+      this.onInspectContraption({ ...this.pendingLinkFrom });
+    } else if (tile === TILES.SIGN) {
+      this.pendingLinkFrom = { type: 'sign', c, r, key };
+      this.onInspectContraption({ ...this.pendingLinkFrom });
+    } else if (tile === TILES.WARP_DOOR) {
+      this.pendingLinkFrom = { type: 'warp', c, r, key };
+      this.onInspectContraption({ ...this.pendingLinkFrom });
+    } else {
+      this.clearLinkSelection();
+      this.onToast('Tap a Switch, Moving Platform, Sign, or Warp Door to configure it.');
+    }
+  }
+
   ensureHistoryPushed() {
     if (!this.historyPushedForStroke) {
       this.store.pushHistory();
@@ -250,17 +364,56 @@ export class LevelEditor {
 
     this.ensureHistoryPushed();
 
-    // Enforce unique tiles (e.g. only one Hero Spawn)
+    // Enforce unique tiles (e.g. only one Hero Spawn per room)
     const info = TILE_BY_ID[tileId];
     if (info && info.unique) {
       for (let rr = 0; rr < p.rows; rr++) {
         for (let cc = 0; cc < p.cols; cc++) {
-          if (p.grid[rr][cc] === tileId) p.grid[rr][cc] = TILES.EMPTY;
+          if (p.grid[rr][cc] === tileId) {
+            p.grid[rr][cc] = TILES.EMPTY;
+            this.store.cleanupContraptionsAt(cc, rr);
+          }
         }
       }
     }
 
     p.grid[r][c] = tileId;
+    this.store.cleanupContraptionsAt(c, r);
+
+    // Helpful defaults when placing new contraptions
+    const room = this.store.getActiveRoom();
+    const key = `${c},${r}`;
+    if (tileId === TILES.MOVING_PLATFORM && !room.contraptions.platforms[key]) {
+      room.contraptions.platforms[key] = {
+        endC: Math.min(p.cols - 2, c + 4),
+        endR: r,
+        speed: 48,
+      };
+      if (!this.hintedContraptions.has('platform')) {
+        this.hintedContraptions.add('platform');
+        this.onToast('Tip: Use Link tool (L) to tap this platform & set its path!');
+      }
+    } else if (tileId === TILES.SWITCH && !this.hintedContraptions.has('switch')) {
+      this.hintedContraptions.add('switch');
+      this.onToast('Tip: Use Link tool (L) to wire this Switch to a Blast Gate or Platform!');
+    } else if (tileId === TILES.SIGN && !room.contraptions.signs[key]) {
+      room.contraptions.signs[key] = 'Watch your step!';
+      if (!this.hintedContraptions.has('sign')) {
+        this.hintedContraptions.add('sign');
+        this.onToast('Tip: Use Link tool (L) and tap the Sign to write your own message!');
+      }
+    } else if (tileId === TILES.WARP_DOOR && !room.contraptions.warps[key]) {
+      const nextRoom = p.rooms.length > 1 ? (p.activeRoomIndex + 1) % p.rooms.length : 0;
+      room.contraptions.warps[key] = { targetRoom: nextRoom };
+      if (!this.hintedContraptions.has('warp')) {
+        this.hintedContraptions.add('warp');
+        this.onToast('Tip: Use Link tool (L) to choose which room this Warp Door leads to!');
+      }
+    }
+
+    if (this.pendingLinkFrom && this.pendingLinkFrom.key === key) {
+      this.clearLinkSelection();
+    }
   }
 
   paintLine(c0, r0, c1, r1, tileId) {
@@ -315,8 +468,14 @@ export class LevelEditor {
     }
   }
 
+  parseCoordKey(key) {
+    const [cs, rs] = key.split(',');
+    return { c: Number(cs), r: Number(rs) };
+  }
+
   render(ctx, viewW, viewH, ghostTrail = [], time = 0) {
     const p = this.store.project;
+    const contraptions = p.contraptions || { wires: [], platforms: {}, signs: {}, warps: {} };
     this.clampCamera();
 
     drawWorldBackground(ctx, p.theme, this.camX, viewW, viewH, time);
@@ -362,23 +521,158 @@ export class LevelEditor {
       ctx.restore();
     }
 
-    // Draw visible tiles
-    const startC = Math.max(0, Math.floor(this.camX / (TILE_SIZE * this.zoom)) - 1);
-    const endC = Math.min(p.cols - 1, Math.ceil((this.camX + viewW) / (TILE_SIZE * this.zoom)) + 1);
-    const startR = Math.max(0, Math.floor(this.camY / (TILE_SIZE * this.zoom)) - 1);
-    const endR = Math.min(p.rows - 1, Math.ceil((this.camY + viewH) / (TILE_SIZE * this.zoom)) + 1);
+    // Draw Moving Platform travel tracks behind tiles so paths are always clear
+    for (const [key, cfg] of Object.entries(contraptions.platforms || {})) {
+      const start = this.parseCoordKey(key);
+      if (p.grid[start.r]?.[start.c] !== TILES.MOVING_PLATFORM) continue;
+      const sx = start.c * TILE_SIZE + TILE_SIZE;
+      const sy = start.r * TILE_SIZE + 4;
+      const ex = cfg.endC * TILE_SIZE + TILE_SIZE;
+      const ey = cfg.endR * TILE_SIZE + 4;
+      const isSelected = this.pendingLinkFrom?.type === 'platform' && this.pendingLinkFrom.key === key;
+
+      ctx.save();
+      ctx.strokeStyle = isSelected ? '#ffd23f' : 'rgba(115, 230, 224, 0.72)';
+      ctx.lineWidth = (isSelected ? 2 : 1.4) / this.zoom;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Ghost platform box at destination
+      ctx.fillStyle = isSelected ? 'rgba(255, 210, 63, 0.22)' : 'rgba(115, 230, 224, 0.18)';
+      ctx.strokeStyle = isSelected ? '#ffd23f' : 'rgba(115, 230, 224, 0.75)';
+      ctx.fillRect(cfg.endC * TILE_SIZE, cfg.endR * TILE_SIZE, TILE_SIZE * 2, 8);
+      ctx.strokeRect(cfg.endC * TILE_SIZE, cfg.endR * TILE_SIZE, TILE_SIZE * 2, 8);
+      ctx.restore();
+    }
+
+    // Draw visible tiles (draw bosses in a second pass so 2x sprite never gets clipped by adjacent tiles)
+    const startC = Math.max(0, Math.floor(this.camX / (TILE_SIZE * this.zoom)) - 2);
+    const endC = Math.min(p.cols - 1, Math.ceil((this.camX + viewW) / (TILE_SIZE * this.zoom)) + 2);
+    const startR = Math.max(0, Math.floor(this.camY / (TILE_SIZE * this.zoom)) - 2);
+    const endR = Math.min(p.rows - 1, Math.ceil((this.camY + viewH) / (TILE_SIZE * this.zoom)) + 2);
+    const bossesToDraw = [];
 
     for (let r = startR; r <= endR; r++) {
       for (let c = startC; c <= endC; c++) {
         const t = p.grid[r][c];
         if (t === TILES.EMPTY) continue;
+        if (t === TILES.ENEMY_BOSS) {
+          bossesToDraw.push({ c, r });
+          continue;
+        }
         const info = TILE_BY_ID[t];
         if (!info) continue;
         const spr = this.spriteRenderer.getCanvas(info.sprite);
         if (spr) {
-          ctx.drawImage(spr, c * TILE_SIZE, r * TILE_SIZE);
+          if (t === TILES.MOVING_PLATFORM) {
+            ctx.drawImage(spr, c * TILE_SIZE, r * TILE_SIZE);
+            ctx.drawImage(spr, (c + 1) * TILE_SIZE, r * TILE_SIZE);
+          } else {
+            ctx.drawImage(spr, c * TILE_SIZE, r * TILE_SIZE);
+          }
+        }
+
+        // Compact badges for Warp Doors & Signs
+        if (t === TILES.WARP_DOOR) {
+          const warp = contraptions.warps?.[`${c},${r}`];
+          const destNum = (warp ? warp.targetRoom : 0) + 1;
+          ctx.save();
+          ctx.fillStyle = 'rgba(13, 18, 28, 0.88)';
+          ctx.fillRect(c * TILE_SIZE - 1, r * TILE_SIZE - 7, 18, 8);
+          ctx.strokeStyle = 'rgba(115, 200, 255, 0.85)';
+          ctx.lineWidth = 0.8 / this.zoom;
+          ctx.strokeRect(c * TILE_SIZE - 1, r * TILE_SIZE - 7, 18, 8);
+          ctx.fillStyle = '#73c8ff';
+          ctx.font = 'bold 6px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`→${destNum}`, c * TILE_SIZE + 8, r * TILE_SIZE - 2.8);
+          ctx.restore();
+        } else if (t === TILES.SIGN && contraptions.signs?.[`${c},${r}`]) {
+          ctx.fillStyle = '#ffd23f';
+          ctx.beginPath();
+          ctx.arc(c * TILE_SIZE + 13, r * TILE_SIZE + 3, 2, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
+    }
+
+    // Draw 2x Arena Bosses so creators see their true arena scale
+    const bossSpr = this.spriteRenderer.getCanvas('enemy_boss');
+    if (bossSpr) {
+      for (const b of bossesToDraw) {
+        ctx.drawImage(bossSpr, b.c * TILE_SIZE - 8, b.r * TILE_SIZE - 16, TILE_SIZE * 2, TILE_SIZE * 2);
+      }
+    }
+
+    // Draw Switch -> Gate / Moving Platform visual wires
+    for (const wire of contraptions.wires || []) {
+      const from = this.parseCoordKey(wire.from);
+      const to = this.parseCoordKey(wire.to);
+      const fx = from.c * TILE_SIZE + 8;
+      const fy = from.r * TILE_SIZE + 8;
+      const tx = to.c * TILE_SIZE + 8;
+      const ty = to.r * TILE_SIZE + 8;
+      const isHighlighted =
+        this.pendingLinkFrom?.type === 'switch' && this.pendingLinkFrom.key === wire.from;
+      const midX = (fx + tx) / 2;
+      const midY = Math.min(fy, ty) - 10;
+
+      ctx.save();
+      ctx.strokeStyle = isHighlighted ? '#ffd23f' : 'rgba(115, 230, 224, 0.85)';
+      ctx.lineWidth = (isHighlighted ? 2.2 : 1.5) / this.zoom;
+      ctx.setLineDash([3, 2.5]);
+      ctx.lineDashOffset = -time * 12;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.quadraticCurveTo(midX, midY, tx, ty);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = isHighlighted ? '#ffd23f' : '#73e6e0';
+      ctx.beginPath();
+      ctx.arc(fx, fy, 2.3, 0, Math.PI * 2);
+      ctx.arc(tx, ty, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Active Link selection pulse + rubber-band preview line
+    if (this.pendingLinkFrom) {
+      const sel = this.pendingLinkFrom;
+      const pulse = 0.65 + Math.sin(time * 7) * 0.35;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 210, 63, ${pulse.toFixed(2)})`;
+      ctx.lineWidth = 2 / this.zoom;
+      const boxW = sel.type === 'platform' ? TILE_SIZE * 2 : TILE_SIZE;
+      ctx.strokeRect(sel.c * TILE_SIZE - 1, sel.r * TILE_SIZE - 1, boxW + 2, TILE_SIZE + 2);
+
+      if (
+        this.tool === 'link' &&
+        (sel.type === 'switch' || sel.type === 'platform') &&
+        this.hoverCell &&
+        this.hoverCell.c >= 0 &&
+        this.hoverCell.c < p.cols &&
+        this.hoverCell.r >= 0 &&
+        this.hoverCell.r < p.rows
+      ) {
+        const sx = sel.c * TILE_SIZE + (sel.type === 'platform' ? TILE_SIZE : 8);
+        const sy = sel.r * TILE_SIZE + 8;
+        const hx = this.hoverCell.c * TILE_SIZE + 8;
+        const hy = this.hoverCell.r * TILE_SIZE + 8;
+        ctx.strokeStyle = '#ffd23f';
+        ctx.lineWidth = 1.6 / this.zoom;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // Mario Maker Jump Ghost Trail from last playtest!
@@ -422,11 +716,19 @@ export class LevelEditor {
         const spr = info && this.spriteRenderer.getCanvas(info.sprite);
         if (spr) {
           ctx.globalAlpha = 0.55;
-          ctx.drawImage(spr, x, y);
+          if (this.selectedTile === TILES.ENEMY_BOSS) {
+            ctx.drawImage(spr, x - 8, y - 16, TILE_SIZE * 2, TILE_SIZE * 2);
+          } else if (this.selectedTile === TILES.MOVING_PLATFORM) {
+            ctx.drawImage(spr, x, y);
+            ctx.drawImage(spr, x + TILE_SIZE, y);
+          } else {
+            ctx.drawImage(spr, x, y);
+          }
           ctx.globalAlpha = 1;
         }
       }
-      ctx.strokeStyle = this.tool === 'erase' ? '#ff6b66' : '#ffd23f';
+      ctx.strokeStyle =
+        this.tool === 'erase' ? '#ff6b66' : this.tool === 'link' ? '#73e6e0' : '#ffd23f';
       ctx.lineWidth = 1.5 / this.zoom;
       ctx.strokeRect(x, y, TILE_SIZE, TILE_SIZE);
     }

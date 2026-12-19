@@ -276,7 +276,8 @@ export class GamesModal {
       themeWrap.appendChild(themeName);
 
       const timeEl = document.createElement('span');
-      timeEl.textContent = formatRelativeTime(game.updatedAt);
+      const roomLabel = game.roomCount > 1 ? `${game.roomCount} rooms · ` : '';
+      timeEl.textContent = `${roomLabel}${formatRelativeTime(game.updatedAt)}`;
 
       meta.appendChild(themeWrap);
       meta.appendChild(timeEl);

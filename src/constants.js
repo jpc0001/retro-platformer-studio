@@ -1,6 +1,7 @@
 export const TILE_SIZE = 16;
 export const DEFAULT_COLS = 72;
 export const DEFAULT_ROWS = 18;
+export const MAX_ROOMS = 6;
 
 export const TILES = {
   EMPTY: 0,
@@ -16,6 +17,15 @@ export const TILES = {
   SPRING: 10,
   SPIKE: 11,
   LAVA: 12,
+  // Phase 2 Contraptions
+  CRUMBLE: 13,
+  MOVING_PLATFORM: 14,
+  SWITCH: 15,
+  LOCKED_DOOR: 16,
+  KEY: 17,
+  KEY_DOOR: 18,
+  SIGN: 19,
+  // Pickups & Goals
   SPAWN: 20,
   GOAL: 21,
   COIN: 22,
@@ -24,10 +34,15 @@ export const TILES = {
   POWER_BLASTER: 25,
   POWER_DOUBLEJUMP: 26,
   POWER_DASH: 27,
+  WARP_DOOR: 28,
+  // Enemies & Boss
   ENEMY_WALKER: 30,
   ENEMY_EDGE: 31,
   ENEMY_HOPPER: 32,
   ENEMY_FLYER: 33,
+  ENEMY_CHASER: 34,
+  ENEMY_TURRET: 35,
+  ENEMY_BOSS: 36,
 };
 
 export const SOLID_TILES = new Set([
@@ -38,11 +53,22 @@ export const SOLID_TILES = new Set([
   TILES.QUESTION,
   TILES.CRACKED,
   TILES.ICE,
+  TILES.CRUMBLE,
 ]);
 
 export const ONEWAY_TILES = new Set([TILES.PLATFORM]);
 export const HAZARD_TILES = new Set([TILES.SPIKE, TILES.LAVA]);
 export const CLIMB_TILES = new Set([TILES.LADDER]);
+
+export const ENEMY_TILE_IDS = new Set([
+  TILES.ENEMY_WALKER,
+  TILES.ENEMY_EDGE,
+  TILES.ENEMY_HOPPER,
+  TILES.ENEMY_FLYER,
+  TILES.ENEMY_CHASER,
+  TILES.ENEMY_TURRET,
+  TILES.ENEMY_BOSS,
+]);
 
 export const TILE_CATALOG = [
   {
@@ -55,22 +81,30 @@ export const TILE_CATALOG = [
       { id: TILES.PLATFORM, name: 'One-Way Ledge', sprite: 'platform' },
       { id: TILES.LADDER, name: 'Climb Ladder', sprite: 'ladder' },
       { id: TILES.ICE, name: 'Slippery Ice', sprite: 'ice' },
+      { id: TILES.CRUMBLE, name: 'Crumble Block', sprite: 'crumble' },
     ],
   },
   {
-    category: 'Mario & Metroid Blocks',
+    category: 'Mario & Metroid Contraptions',
     items: [
       { id: TILES.QUESTION, name: '? Mystery Block', sprite: 'question' },
       { id: TILES.CRACKED, name: 'Cracked Block (Blast!)', sprite: 'cracked' },
+      { id: TILES.MOVING_PLATFORM, name: 'Moving Platform (Link path)', sprite: 'moving_platform' },
+      { id: TILES.SWITCH, name: 'Floor Switch (Wire to Gate)', sprite: 'switch_off' },
+      { id: TILES.LOCKED_DOOR, name: 'Blast / Switch Gate', sprite: 'locked_door' },
+      { id: TILES.KEY, name: 'Gold Key', sprite: 'key' },
+      { id: TILES.KEY_DOOR, name: 'Key Door', sprite: 'key_door' },
+      { id: TILES.SIGN, name: 'Readable Sign (Edit text)', sprite: 'sign' },
       { id: TILES.SPRING, name: 'Bounce Spring', sprite: 'spring' },
       { id: TILES.SPIKE, name: 'Spikes', sprite: 'spike' },
       { id: TILES.LAVA, name: 'Magma Lava', sprite: 'lava' },
     ],
   },
   {
-    category: 'Pickups & Goals',
+    category: 'Rooms, Pickups & Goals',
     items: [
       { id: TILES.SPAWN, name: 'Hero Start', sprite: 'spawn', unique: true },
+      { id: TILES.WARP_DOOR, name: 'Room Warp Door', sprite: 'warp_door' },
       { id: TILES.GOAL, name: 'Goal Portal', sprite: 'goal' },
       { id: TILES.COIN, name: 'Gold Coin', sprite: 'coin' },
       { id: TILES.CHECKPOINT, name: 'Save Beacon', sprite: 'checkpoint' },
@@ -81,12 +115,15 @@ export const TILE_CATALOG = [
     ],
   },
   {
-    category: 'Enemies',
+    category: 'Enemies & Bosses',
     items: [
       { id: TILES.ENEMY_WALKER, name: 'Walker (Walls)', sprite: 'enemy_walker' },
       { id: TILES.ENEMY_EDGE, name: 'Shell Patrol (Ledges)', sprite: 'enemy_edge' },
       { id: TILES.ENEMY_HOPPER, name: 'Alien Hopper', sprite: 'enemy_hopper' },
       { id: TILES.ENEMY_FLYER, name: 'Metroid Flyer', sprite: 'enemy_flyer' },
+      { id: TILES.ENEMY_CHASER, name: 'Swoop Chaser', sprite: 'enemy_chaser' },
+      { id: TILES.ENEMY_TURRET, name: 'Plasma Turret', sprite: 'enemy_turret' },
+      { id: TILES.ENEMY_BOSS, name: 'Arena Boss (Multi-HP)', sprite: 'enemy_boss' },
     ],
   },
 ];
@@ -95,26 +132,51 @@ export const TILE_BY_ID = Object.fromEntries(
   TILE_CATALOG.flatMap((c) => c.items).map((item) => [item.id, item])
 );
 
+export const DEFAULT_ENEMY_CONFIG = {
+  walker: { label: 'Walker', tileId: TILES.ENEMY_WALKER, sprite: 'enemy_walker', speed: 44, hp: 1, stompable: true, blastable: true },
+  edge:   { label: 'Shell Patrol', tileId: TILES.ENEMY_EDGE, sprite: 'enemy_edge', speed: 48, hp: 1, stompable: true, blastable: true },
+  hopper: { label: 'Alien Hopper', tileId: TILES.ENEMY_HOPPER, sprite: 'enemy_hopper', speed: 44, hp: 1, stompable: true, blastable: true },
+  flyer:  { label: 'Metroid Flyer', tileId: TILES.ENEMY_FLYER, sprite: 'enemy_flyer', speed: 40, hp: 2, stompable: true, blastable: true },
+  chaser: { label: 'Swoop Chaser', tileId: TILES.ENEMY_CHASER, sprite: 'enemy_chaser', speed: 58, hp: 2, stompable: true, blastable: true },
+  turret: { label: 'Plasma Turret', tileId: TILES.ENEMY_TURRET, sprite: 'enemy_turret', speed: 0, hp: 2, stompable: false, blastable: true },
+  boss:   { label: 'Arena Boss', tileId: TILES.ENEMY_BOSS, sprite: 'enemy_boss', speed: 56, hp: 6, stompable: true, blastable: true },
+};
+
+export const ENEMY_KEY_BY_TILE = {
+  [TILES.ENEMY_WALKER]: 'walker',
+  [TILES.ENEMY_EDGE]: 'edge',
+  [TILES.ENEMY_HOPPER]: 'hopper',
+  [TILES.ENEMY_FLYER]: 'flyer',
+  [TILES.ENEMY_CHASER]: 'chaser',
+  [TILES.ENEMY_TURRET]: 'turret',
+  [TILES.ENEMY_BOSS]: 'boss',
+};
+
 export const SPRITE_GROUPS = [
   {
     title: 'Hero (Auto-Animated)',
     items: [
       { key: 'hero_idle', name: 'Hero Idle', onionBase: null },
-      { key: 'hero_run', name: 'Hero Run', onionBase: 'hero_idle' },
+      { key: 'hero_run', name: 'Hero Run 1', onionBase: 'hero_idle' },
+      { key: 'hero_run2', name: 'Hero Run 2', onionBase: 'hero_run' },
       { key: 'hero_jump', name: 'Hero Jump', onionBase: 'hero_idle' },
+      { key: 'hero_shoot', name: 'Hero Shoot', onionBase: 'hero_idle' },
     ],
   },
   {
-    title: 'Enemies',
+    title: 'Enemies & Bosses',
     items: [
       { key: 'enemy_walker', name: 'Walker' },
       { key: 'enemy_edge', name: 'Shell Patrol' },
       { key: 'enemy_hopper', name: 'Hopper' },
       { key: 'enemy_flyer', name: 'Metroid Flyer' },
+      { key: 'enemy_chaser', name: 'Swoop Chaser' },
+      { key: 'enemy_turret', name: 'Plasma Turret' },
+      { key: 'enemy_boss', name: 'Arena Boss' },
     ],
   },
   {
-    title: 'Blocks & Terrain',
+    title: 'Blocks & Contraptions',
     items: [
       { key: 'grass', name: 'Grass' },
       { key: 'dirt', name: 'Earth' },
@@ -122,7 +184,12 @@ export const SPRITE_GROUPS = [
       { key: 'stone', name: 'Alien Stone' },
       { key: 'question', name: '? Block' },
       { key: 'cracked', name: 'Cracked' },
+      { key: 'crumble', name: 'Crumble' },
       { key: 'platform', name: 'One-Way' },
+      { key: 'moving_platform', name: 'Moving Plat' },
+      { key: 'switch_off', name: 'Switch' },
+      { key: 'locked_door', name: 'Blast Gate' },
+      { key: 'key_door', name: 'Key Door' },
       { key: 'ladder', name: 'Ladder' },
       { key: 'ice', name: 'Ice' },
       { key: 'spring', name: 'Spring' },
@@ -131,8 +198,11 @@ export const SPRITE_GROUPS = [
     ],
   },
   {
-    title: 'Pickups & Upgrades',
+    title: 'Rooms, Pickups & Upgrades',
     items: [
+      { key: 'warp_door', name: 'Warp Door' },
+      { key: 'sign', name: 'Signpost' },
+      { key: 'key', name: 'Gold Key' },
       { key: 'coin', name: 'Coin' },
       { key: 'goal', name: 'Goal Portal' },
       { key: 'checkpoint', name: 'Save Beacon' },

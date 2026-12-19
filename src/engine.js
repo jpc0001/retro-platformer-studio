@@ -1,4 +1,7 @@
 import {
+  DEFAULT_ENEMY_CONFIG,
+  ENEMY_KEY_BY_TILE,
+  ENEMY_TILE_IDS,
   TILE_SIZE,
   TILES,
   SOLID_TILES,
@@ -19,7 +22,6 @@ export function drawWorldBackground(ctx, themeId, camX, viewW, viewH, time = 0) 
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, viewW, viewH);
 
-  // Twinkling retro pixel stars for alien planet theme
   if (theme.stars) {
     ctx.fillStyle = 'rgba(235, 246, 255, 0.72)';
     for (let i = 0; i < 42; i++) {
@@ -30,7 +32,6 @@ export function drawWorldBackground(ctx, themeId, camX, viewW, viewH, time = 0) 
     }
   }
 
-  // Blocky Mario clouds for overworld theme
   if (theme.clouds) {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
     for (let i = 0; i < 8; i++) {
@@ -41,7 +42,6 @@ export function drawWorldBackground(ctx, themeId, camX, viewW, viewH, time = 0) 
     }
   }
 
-  // Far parallax hills / silhouettes
   ctx.fillStyle = theme.hillFar;
   const farSpan = 260;
   const farOffset = -((camX * 0.18) % farSpan);
@@ -56,7 +56,6 @@ export function drawWorldBackground(ctx, themeId, camX, viewW, viewH, time = 0) 
     ctx.fill();
   }
 
-  // Near parallax hills
   ctx.fillStyle = theme.hillNear;
   const nearSpan = 200;
   const nearOffset = -((camX * 0.34) % nearSpan);
@@ -84,27 +83,43 @@ export class PlatformerEngine {
     this.won = false;
     this.project = null;
 
+    // Multi-room runtime states
+    this.roomStates = [];
+    this.currentRoomIndex = 0;
+
+    // Active room shortcuts
     this.grid = [];
     this.cols = 0;
     this.rows = 0;
+    this.theme = 'overworld';
+    this.roomName = '';
+    this.contraptions = { wires: [], platforms: {}, signs: {}, warps: {} };
     this.usedQuestions = new Set();
-    this.bumpedBlocks = new Map(); // "c,r" -> timer
-    this.springAnim = new Map();   // "c,r" -> timer
+    this.bumpedBlocks = new Map();
+    this.springAnim = new Map();
+    this.crumbleStates = new Map(); // "c,r" -> { state: 'shaking'|'broken', timer }
+    this.activatedSwitches = new Set();
+    this.wiredTargets = new Set(); // targets that require a switch
+    this.movingPlatforms = [];
+    this.enemies = [];
 
     this.player = null;
     this.spawnPos = { x: 32, y: 160 };
-    this.activeCheckpoint = null;
+    this.activeCheckpoint = null; // { roomIndex, c, r, x, y }
 
-    this.enemies = [];
     this.projectiles = [];
+    this.enemyProjectiles = [];
     this.particles = [];
     this.ghostTrail = [];
     this.ghostTimer = 0;
 
     this.coins = 0;
     this.totalCoins = 0;
+    this.keys = 0;
     this.elapsed = 0;
     this.time = 0;
+    this.activeSign = null;
+    this.warpFlashTimer = 0;
 
     this.camX = 0;
     this.camY = 0;
@@ -127,51 +142,148 @@ export class PlatformerEngine {
     };
   }
 
-  start(project) {
-    this.project = project;
-    this.cols = project.cols;
-    this.rows = project.rows;
-    this.grid = project.grid.map((row) => row.slice());
-    this.usedQuestions.clear();
-    this.bumpedBlocks.clear();
-    this.springAnim.clear();
+  getEnemySpec(tileId) {
+    const key = ENEMY_KEY_BY_TILE[tileId] || 'walker';
+    const def = DEFAULT_ENEMY_CONFIG[key] || DEFAULT_ENEMY_CONFIG.walker;
+    const custom = this.project?.enemyConfig?.[key] || {};
+    return {
+      key,
+      speed: custom.speed ?? def.speed,
+      hp: custom.hp ?? def.hp,
+      stompable: custom.stompable ?? def.stompable,
+      blastable: custom.blastable ?? def.blastable,
+    };
+  }
 
-    this.enemies = [];
+  buildRoomState(roomDef) {
+    const cols = roomDef.cols || roomDef.grid[0].length;
+    const rows = roomDef.rows || roomDef.grid.length;
+    const grid = roomDef.grid.map((row) => row.slice());
+    const contraptions = roomDef.contraptions || { wires: [], platforms: {}, signs: {}, warps: {} };
+
+    const wiredTargets = new Set((contraptions.wires || []).map((w) => w.to));
+    const enemies = [];
+    const movingPlatforms = [];
+    let spawnPos = { x: 2 * TILE_SIZE, y: Math.max(0, (rows - 4) * TILE_SIZE) };
+    let coinCount = 0;
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const t = grid[r][c];
+        const key = `${c},${r}`;
+        if (t === TILES.SPAWN) {
+          spawnPos = { x: c * TILE_SIZE + 2, y: r * TILE_SIZE + 2 };
+          grid[r][c] = TILES.EMPTY;
+        } else if (t === TILES.COIN || t === TILES.QUESTION) {
+          coinCount++;
+        } else if (t === TILES.MOVING_PLATFORM) {
+          const cfg = contraptions.platforms?.[key];
+          const endC = cfg ? cfg.endC : Math.min(cols - 3, c + 5);
+          const endR = cfg ? cfg.endR : r;
+          const speed = cfg ? cfg.speed : 48;
+          movingPlatforms.push({
+            key,
+            startX: c * TILE_SIZE,
+            startY: r * TILE_SIZE,
+            endX: endC * TILE_SIZE,
+            endY: endR * TILE_SIZE,
+            x: c * TILE_SIZE,
+            y: r * TILE_SIZE,
+            dx: 0,
+            dy: 0,
+            w: TILE_SIZE * 2,
+            h: 8,
+            speed,
+            progress: 0,
+            dir: 1,
+            powered: !wiredTargets.has(key),
+          });
+          grid[r][c] = TILES.EMPTY;
+        } else if (ENEMY_TILE_IDS.has(t)) {
+          enemies.push(this.createEnemy(t, c * TILE_SIZE, r * TILE_SIZE));
+          grid[r][c] = TILES.EMPTY;
+        }
+      }
+    }
+
+    return {
+      name: roomDef.name || 'Room',
+      theme: roomDef.theme || 'overworld',
+      cols,
+      rows,
+      grid,
+      contraptions,
+      wiredTargets,
+      usedQuestions: new Set(),
+      bumpedBlocks: new Map(),
+      springAnim: new Map(),
+      crumbleStates: new Map(),
+      activatedSwitches: new Set(),
+      movingPlatforms,
+      enemies,
+      spawnPos,
+      coinCount,
+    };
+  }
+
+  bindActiveRoom(index) {
+    const state = this.roomStates[index] || this.roomStates[0];
+    this.currentRoomIndex = index;
+    this.roomName = state.name;
+    this.theme = state.theme;
+    this.cols = state.cols;
+    this.rows = state.rows;
+    this.grid = state.grid;
+    this.contraptions = state.contraptions;
+    this.wiredTargets = state.wiredTargets;
+    this.usedQuestions = state.usedQuestions;
+    this.bumpedBlocks = state.bumpedBlocks;
+    this.springAnim = state.springAnim;
+    this.crumbleStates = state.crumbleStates;
+    this.activatedSwitches = state.activatedSwitches;
+    this.movingPlatforms = state.movingPlatforms;
+    this.enemies = state.enemies;
+    this.spawnPos = state.spawnPos;
+  }
+
+  start(project, startRoomIndex = null) {
+    this.project = project;
+    const rooms = Array.isArray(project.rooms) && project.rooms.length > 0
+      ? project.rooms
+      : [{
+          name: '1: Main Room',
+          theme: project.theme || 'overworld',
+          cols: project.cols,
+          rows: project.rows,
+          grid: project.grid,
+          contraptions: project.contraptions || { wires: [], platforms: {}, signs: {}, warps: {} },
+        }];
+
+    this.roomStates = rooms.map((rm) => this.buildRoomState(rm));
+    this.totalCoins = this.roomStates.reduce((acc, s) => acc + s.coinCount, 0);
+
+    const initialRoom = startRoomIndex !== null
+      ? Math.max(0, Math.min(this.roomStates.length - 1, startRoomIndex))
+      : Math.max(0, Math.min(this.roomStates.length - 1, project.activeRoomIndex || 0));
+
+    this.bindActiveRoom(initialRoom);
+
     this.projectiles = [];
+    this.enemyProjectiles = [];
     this.particles = [];
     this.ghostTrail = [];
     this.ghostTimer = 0;
     this.coins = 0;
-    this.totalCoins = 0;
+    this.keys = 0;
     this.elapsed = 0;
     this.won = false;
     this.running = true;
     this.activeCheckpoint = null;
+    this.activeSign = null;
+    this.warpFlashTimer = 0;
     this.shakeTimer = 0;
     this.shakeMag = 0;
     this.clearInputs();
-
-    // Scan level for spawn, enemies, and coins
-    this.spawnPos = { x: 2 * TILE_SIZE, y: Math.max(0, (this.rows - 4) * TILE_SIZE) };
-    for (let r = 0; r < this.rows; r++) {
-      for (let c = 0; c < this.cols; c++) {
-        const t = this.grid[r][c];
-        if (t === TILES.SPAWN) {
-          this.spawnPos = { x: c * TILE_SIZE + 2, y: r * TILE_SIZE + 2 };
-          this.grid[r][c] = TILES.EMPTY;
-        } else if (t === TILES.COIN || t === TILES.QUESTION) {
-          this.totalCoins++;
-        } else if (
-          t === TILES.ENEMY_WALKER ||
-          t === TILES.ENEMY_EDGE ||
-          t === TILES.ENEMY_HOPPER ||
-          t === TILES.ENEMY_FLYER
-        ) {
-          this.enemies.push(this.createEnemy(t, c * TILE_SIZE, r * TILE_SIZE));
-          this.grid[r][c] = TILES.EMPTY;
-        }
-      }
-    }
 
     const p = project.physics;
     this.player = {
@@ -198,6 +310,8 @@ export class PlatformerEngine {
       dashTimer: 0,
       dashCooldown: 0,
       shootCooldown: 0,
+      shootAnimTimer: 0,
+      warpCooldown: 0.4,
       invulnTimer: 0,
       stompGraceTimer: 0,
       hp: p.maxHp,
@@ -232,20 +346,34 @@ export class PlatformerEngine {
   }
 
   createEnemy(type, x, y) {
+    const spec = this.getEnemySpec(type);
+    const isBoss = type === TILES.ENEMY_BOSS;
+    const w = isBoss ? 26 : 14;
+    const h = isBoss ? 26 : 14;
+    const startX = isBoss ? x - 5 : x + 1;
+    const startY = isBoss ? y - 10 : y + 2;
+    const dir = type === TILES.ENEMY_FLYER ? 1 : -1;
+
     return {
       type,
-      x: x + 1,
-      y: y + 2,
-      startX: x + 1,
-      startY: y + 2,
-      w: 14,
-      h: 14,
-      vx: type === TILES.ENEMY_FLYER ? 38 : -44,
+      x: startX,
+      y: startY,
+      startX,
+      startY,
+      w,
+      h,
+      vx: spec.speed * dir,
       vy: 0,
+      speed: spec.speed,
       onGround: false,
       activated: false,
-      hp: type === TILES.ENEMY_FLYER ? 2 : 1,
-      hopTimer: 0.7 + Math.random() * 0.6,
+      hp: spec.hp,
+      maxHp: spec.hp,
+      stompable: spec.stompable,
+      blastable: spec.blastable,
+      isBoss,
+      hopTimer: isBoss ? 1.8 : 0.7 + Math.random() * 0.6,
+      fireTimer: isBoss ? 2.2 : 1.4 + Math.random() * 0.6,
       phase: Math.random() * Math.PI * 2,
       hurtTimer: 0,
       alive: true,
@@ -305,13 +433,20 @@ export class PlatformerEngine {
   }
 
   tileAt(c, r) {
-    if (c < 0 || c >= this.cols) return TILES.STONE; // solid world edges
+    if (c < 0 || c >= this.cols) return TILES.STONE;
     if (r < 0) return TILES.EMPTY;
     if (r >= this.rows) return TILES.EMPTY;
     return this.grid[r][c];
   }
 
-  isSolid(t) {
+  isSolidTileAt(c, r) {
+    const t = this.tileAt(c, r);
+    if (t === TILES.LOCKED_DOOR || t === TILES.KEY_DOOR) return true;
+    if (t === TILES.CRUMBLE) {
+      const st = this.crumbleStates.get(`${c},${r}`);
+      if (st && st.state === 'broken') return false;
+      return true;
+    }
     return SOLID_TILES.has(t);
   }
 
@@ -319,12 +454,12 @@ export class PlatformerEngine {
     if (!this.running || !this.player) return;
     this.time += dt;
 
+    if (this.warpFlashTimer > 0) this.warpFlashTimer = Math.max(0, this.warpFlashTimer - dt);
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
       if (this.shakeTimer === 0) this.shakeMag = 0;
     }
 
-    // Tick block bump & spring timers
     for (const [k, v] of this.bumpedBlocks.entries()) {
       if (v - dt <= 0) this.bumpedBlocks.delete(k);
       else this.bumpedBlocks.set(k, v - dt);
@@ -334,6 +469,8 @@ export class PlatformerEngine {
       else this.springAnim.set(k, v - dt);
     }
 
+    this.updateCrumbleBlocks(dt);
+    this.updateMovingPlatforms(dt);
     this.updateParticles(dt);
 
     if (this.won) {
@@ -344,6 +481,7 @@ export class PlatformerEngine {
     this.elapsed += dt;
     this.updatePlayer(dt);
     this.updateProjectiles(dt);
+    this.updateEnemyProjectiles(dt);
     this.updateEnemies(dt);
     this.consumeEdgeInputs();
   }
@@ -356,6 +494,133 @@ export class PlatformerEngine {
     this.input.dashPressed = false;
   }
 
+  updateCrumbleBlocks(dt) {
+    for (const [key, st] of this.crumbleStates.entries()) {
+      st.timer -= dt;
+      if (st.state === 'shaking' && st.timer <= 0) {
+        st.state = 'broken';
+        st.timer = 3.5;
+        const [c, r] = key.split(',').map(Number);
+        this.sfx('break');
+        this.spawnParticles(c * TILE_SIZE + 8, r * TILE_SIZE + 8, '#b3896d', 10, 95, 320, 3);
+      } else if (st.state === 'broken' && st.timer <= 0) {
+        this.crumbleStates.delete(key);
+      }
+    }
+  }
+
+  updateMovingPlatforms(dt) {
+    for (const plat of this.movingPlatforms) {
+      const prevX = plat.x;
+      const prevY = plat.y;
+      if (!plat.powered) {
+        plat.dx = 0;
+        plat.dy = 0;
+        continue;
+      }
+      const dist = Math.hypot(plat.endX - plat.startX, plat.endY - plat.startY);
+      if (dist < 1) {
+        plat.dx = 0;
+        plat.dy = 0;
+        continue;
+      }
+      plat.progress += (plat.speed / dist) * dt * plat.dir;
+      if (plat.progress >= 1) {
+        plat.progress = 1;
+        plat.dir = -1;
+      } else if (plat.progress <= 0) {
+        plat.progress = 0;
+        plat.dir = 1;
+      }
+      plat.x = plat.startX + (plat.endX - plat.startX) * plat.progress;
+      plat.y = plat.startY + (plat.endY - plat.startY) * plat.progress;
+      plat.dx = plat.x - prevX;
+      plat.dy = plat.y - prevY;
+    }
+  }
+
+  activateSwitch(c, r) {
+    const key = `${c},${r}`;
+    if (this.activatedSwitches.has(key)) return;
+    this.activatedSwitches.add(key);
+    this.sfx('door');
+    this.onHaptic(12);
+    this.spawnParticles(c * TILE_SIZE + 8, r * TILE_SIZE + 8, '#7be05a', 12, 95, 140, 3);
+
+    const targets = (this.contraptions.wires || [])
+      .filter((w) => w.from === key)
+      .map((w) => w.to);
+
+    for (const targetKey of targets) {
+      const [tc, tr] = targetKey.split(',').map(Number);
+      if (this.tileAt(tc, tr) === TILES.LOCKED_DOOR) {
+        this.grid[tr][tc] = TILES.EMPTY;
+        this.spawnParticles(tc * TILE_SIZE + 8, tr * TILE_SIZE + 8, '#73c8ff', 10, 100, 140, 3);
+      }
+      for (const plat of this.movingPlatforms) {
+        if (plat.key === targetKey) {
+          plat.powered = true;
+          this.spawnParticles(plat.x + plat.w / 2, plat.y + 4, '#ffd23f', 10, 90, 100, 2);
+        }
+      }
+    }
+  }
+
+  tryOpenKeyDoor(c, r) {
+    if (this.tileAt(c, r) !== TILES.KEY_DOOR || this.keys <= 0) return false;
+    this.keys--;
+    this.sfx('door');
+    this.onHaptic([12, 24, 14]);
+    this.triggerShake(2.5, 0.1);
+
+    // Open all vertically connected Key Door tiles as one doorframe
+    let topR = r;
+    while (topR > 0 && this.tileAt(c, topR - 1) === TILES.KEY_DOOR) topR--;
+    let rr = topR;
+    while (rr < this.rows && this.tileAt(c, rr) === TILES.KEY_DOOR) {
+      this.grid[rr][c] = TILES.EMPTY;
+      this.spawnParticles(c * TILE_SIZE + 8, rr * TILE_SIZE + 8, '#ffd23f', 12, 110, 160, 3);
+      rr++;
+    }
+    return true;
+  }
+
+  warpToRoom(targetRoomIdx, sourceRoomIdx) {
+    if (targetRoomIdx < 0 || targetRoomIdx >= this.roomStates.length) return;
+    const pl = this.player;
+    this.bindActiveRoom(targetRoomIdx);
+    this.projectiles = [];
+    this.enemyProjectiles = [];
+    this.particles = [];
+    this.activeSign = null;
+    this.warpFlashTimer = 0.28;
+    this.sfx('door');
+    this.onHaptic([12, 25, 16]);
+
+    // Arrive at a Warp Door pointing back to sourceRoomIdx if one exists, otherwise room's Spawn
+    let dest = this.spawnPos;
+    for (const [k, warp] of Object.entries(this.contraptions.warps || {})) {
+      if (warp.targetRoom === sourceRoomIdx) {
+        const [wc, wr] = k.split(',').map(Number);
+        if (this.tileAt(wc, wr) === TILES.WARP_DOOR) {
+          dest = { x: wc * TILE_SIZE + 2, y: wr * TILE_SIZE + 2 };
+          break;
+        }
+      }
+    }
+
+    pl.x = dest.x;
+    pl.y = dest.y;
+    pl.vx = 0;
+    pl.vy = 0;
+    pl.dashTimer = 0;
+    pl.onLadder = false;
+    pl.warpCooldown = 0.75;
+    this.camX = Math.max(0, pl.x - 160);
+    this.camY = 0;
+    this.onPickup(this.roomName.toUpperCase(), 'Entered new room');
+  }
+
   detectAdjacentWall(pl) {
     const topR = Math.floor((pl.y + 1) / TILE_SIZE);
     const botR = Math.floor((pl.y + pl.h - 1) / TILE_SIZE);
@@ -363,10 +628,10 @@ export class PlatformerEngine {
     const leftC = Math.floor((pl.x - 1) / TILE_SIZE);
 
     for (let r = topR; r <= botR; r++) {
-      if (this.isSolid(this.tileAt(rightC, r))) return 1;
+      if (this.isSolidTileAt(rightC, r)) return 1;
     }
     for (let r = topR; r <= botR; r++) {
-      if (this.isSolid(this.tileAt(leftC, r))) return -1;
+      if (this.isSolidTileAt(leftC, r)) return -1;
     }
     return 0;
   }
@@ -378,15 +643,29 @@ export class PlatformerEngine {
     if (pl.invulnTimer > 0) pl.invulnTimer = Math.max(0, pl.invulnTimer - dt);
     if (pl.stompGraceTimer > 0) pl.stompGraceTimer = Math.max(0, pl.stompGraceTimer - dt);
     if (pl.shootCooldown > 0) pl.shootCooldown = Math.max(0, pl.shootCooldown - dt);
+    if (pl.shootAnimTimer > 0) pl.shootAnimTimer = Math.max(0, pl.shootAnimTimer - dt);
     if (pl.dashCooldown > 0) pl.dashCooldown = Math.max(0, pl.dashCooldown - dt);
     if (pl.ladderCooldown > 0) pl.ladderCooldown = Math.max(0, pl.ladderCooldown - dt);
     if (pl.dropThroughTimer > 0) pl.dropThroughTimer = Math.max(0, pl.dropThroughTimer - dt);
+    if (pl.warpCooldown > 0) pl.warpCooldown = Math.max(0, pl.warpCooldown - dt);
 
-    // Smooth squash/stretch return to 1
     pl.squashX += (1 - pl.squashX) * Math.min(1, dt * 16);
     pl.squashY += (1 - pl.squashY) * Math.min(1, dt * 16);
 
-    // Check ladder overlap & ladder directly beneath feet
+    // Carry player if riding a Moving Platform
+    if (pl.onGround && pl.vy >= 0) {
+      for (const plat of this.movingPlatforms) {
+        const horizOverlap = pl.x + pl.w > plat.x + 1 && pl.x < plat.x + plat.w - 1;
+        const onTop = Math.abs(pl.y + pl.h - (plat.y - plat.dy)) <= 3.5;
+        if (horizOverlap && onTop) {
+          pl.x += plat.dx;
+          pl.y += plat.dy;
+          break;
+        }
+      }
+    }
+
+    // Ladder detection
     const centerC = Math.floor((pl.x + pl.w / 2) / TILE_SIZE);
     const centerR = Math.floor((pl.y + pl.h / 2) / TILE_SIZE);
     const feetR = Math.floor((pl.y + pl.h - 1) / TILE_SIZE);
@@ -405,9 +684,7 @@ export class PlatformerEngine {
         pl.onLadder = true;
         pl.dashTimer = 0;
         pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
-        if (!nearLadder && ladderBelow) {
-          pl.y += 2; // step down smoothly onto ladder beneath platform
-        }
+        if (!nearLadder && ladderBelow) pl.y += 2;
       }
     }
     if (!nearLadder && !ladderBelow) {
@@ -421,25 +698,31 @@ export class PlatformerEngine {
       const rightC = Math.floor((pl.x + pl.w - 0.5) / TILE_SIZE);
       let standingOnlyOneWay = false;
       for (let c = leftC; c <= rightC; c++) {
-        const t = this.tileAt(c, botR);
-        if (this.isSolid(t)) {
+        if (this.isSolidTileAt(c, botR)) {
           standingOnlyOneWay = false;
           break;
         }
-        if (ONEWAY_TILES.has(t)) standingOnlyOneWay = true;
+        if (ONEWAY_TILES.has(this.tileAt(c, botR))) standingOnlyOneWay = true;
+      }
+      if (!standingOnlyOneWay) {
+        // Also allow dropping through moving platforms
+        for (const plat of this.movingPlatforms) {
+          if (pl.x + pl.w > plat.x && pl.x < plat.x + plat.w && Math.abs(pl.y + pl.h - plat.y) <= 3) {
+            standingOnlyOneWay = true;
+            break;
+          }
+        }
       }
       if (standingOnlyOneWay) {
-        pl.dropThroughTimer = 0.16;
+        pl.dropThroughTimer = 0.18;
         pl.onGround = false;
         pl.y += 2;
       }
     }
 
-    // Horizontal input
     const moveDir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
     if (moveDir !== 0) pl.facing = moveDir;
 
-    // Wall detection via 1px sensors + brief wall-coyote window
     if (!pl.onGround && !pl.onLadder) {
       const sensed = this.detectAdjacentWall(pl);
       pl.wallDir = sensed;
@@ -456,7 +739,7 @@ export class PlatformerEngine {
       pl.wallCoyoteTimer = 0;
     }
 
-    // Air Dash activation
+    // Air Dash
     if (this.input.dashPressed && pl.abilities.airDash && pl.dashCooldown <= 0) {
       pl.dashTimer = 0.14;
       pl.dashCooldown = 0.55;
@@ -485,7 +768,6 @@ export class PlatformerEngine {
         size: 4,
       });
     } else {
-      // Standard run acceleration (Mario-like crisp feel, ice slide when on ice)
       const airFactor = pl.onGround ? 1 : phys.airControl / 100;
       const accel = (pl.onIce ? 340 : 1250) * airFactor;
       const decel = (pl.onIce ? 160 : 1350) * airFactor;
@@ -502,7 +784,6 @@ export class PlatformerEngine {
       if (pl.onLadder) {
         pl.vy = ((this.input.down ? 1 : 0) - (this.input.up ? 1 : 0)) * 95;
       } else {
-        // Gravity (with Metroid-style wall-slide friction when pressing into wall)
         let grav = phys.gravity;
         if (pl.abilities.wallJump && pl.wallDir !== 0 && !pl.onGround && pl.vy > 0 && moveDir === pl.wallDir) {
           pl.vy = Math.min(pl.vy + grav * 0.35 * dt, 78);
@@ -512,7 +793,6 @@ export class PlatformerEngine {
       }
     }
 
-    // Coyote time & jump buffering (Up also triggers jump ONLY when not on/near a ladder)
     if (pl.onGround) {
       pl.coyoteTimer = 0.10;
       pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
@@ -530,7 +810,6 @@ export class PlatformerEngine {
       pl.jumpBufferTimer = Math.max(0, pl.jumpBufferTimer - dt);
     }
 
-    // Perform Jump (ground/coyote, ladder hop-off, wall kick, or mid-air double jump)
     if (pl.jumpBufferTimer > 0) {
       if (pl.coyoteTimer > 0 || pl.onLadder) {
         if (pl.onLadder) pl.ladderCooldown = 0.2;
@@ -558,15 +837,7 @@ export class PlatformerEngine {
         pl.squashX = 0.76;
         pl.squashY = 1.25;
         this.sfx('jump');
-        this.spawnParticles(
-          kickDir < 0 ? pl.x + pl.w : pl.x,
-          pl.y + pl.h / 2,
-          '#73c8ff',
-          6,
-          70,
-          140,
-          2
-        );
+        this.spawnParticles(kickDir < 0 ? pl.x + pl.w : pl.x, pl.y + pl.h / 2, '#73c8ff', 6, 70, 140, 2);
       } else if (pl.abilities.doubleJump && pl.airJumpsLeft > 0) {
         pl.vy = -phys.jumpPower * 0.9;
         pl.airJumpsLeft--;
@@ -580,18 +851,16 @@ export class PlatformerEngine {
       }
     }
 
-    // Variable jump height (applies only to player-initiated jumps, never springs/stomps)
     if (!holdingJump && pl.jumpCuttable && pl.vy < -80) {
       pl.vy *= 0.48;
       pl.jumpCuttable = false;
     }
-    if (pl.vy >= 0) {
-      pl.jumpCuttable = false;
-    }
+    if (pl.vy >= 0) pl.jumpCuttable = false;
 
-    // Arm Cannon Blaster fire!
+    // Arm Cannon Blaster fire (triggers hero_shoot frame!)
     if (this.input.shootPressed && pl.abilities.blaster && pl.shootCooldown <= 0) {
       pl.shootCooldown = 0.22;
+      pl.shootAnimTimer = 0.18;
       const bx = pl.facing > 0 ? pl.x + pl.w + 1 : pl.x - 6;
       const by = pl.y + 5;
       this.projectiles.push({
@@ -606,10 +875,9 @@ export class PlatformerEngine {
       this.spawnParticles(bx + 2, by + 2, '#73c8ff', 4, 55, 0, 2);
     }
 
-    // Snapshot vertical velocity before Y collision for reliable enemy stomp checks
     pl.prevVy = pl.vy;
 
-    // Move & Collide X
+    // Move & Collide X (check Key Door unlock before solid stop!)
     pl.x += pl.vx * dt;
     this.resolvePlayerX(pl);
 
@@ -627,14 +895,12 @@ export class PlatformerEngine {
       this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h, '#d9d4c7', 5, 45, 180, 2);
     }
 
-    // Run animation timer
     if (pl.onGround && Math.abs(pl.vx) > 15) {
-      pl.runAnim += dt * (Math.abs(pl.vx) / 22);
+      pl.runAnim += dt * (Math.abs(pl.vx) / 18);
     } else {
       pl.runAnim = 0;
     }
 
-    // Record jump ghost trail for Mario Maker editor view
     this.ghostTimer += dt;
     if (this.ghostTimer >= 0.055) {
       this.ghostTimer = 0;
@@ -647,10 +913,8 @@ export class PlatformerEngine {
       }
     }
 
-    // Check overlapping pickups, springs, hazards, goal
     this.checkPlayerTriggers(pl);
 
-    // Pit fall respawn
     if (pl.y > this.rows * TILE_SIZE + 32) {
       this.hurtPlayer(99);
     }
@@ -663,7 +927,8 @@ export class PlatformerEngine {
     if (pl.vx > 0) {
       const rightC = Math.floor((pl.x + pl.w) / TILE_SIZE);
       for (let r = topR; r <= botR; r++) {
-        if (this.isSolid(this.tileAt(rightC, r))) {
+        if (this.tileAt(rightC, r) === TILES.KEY_DOOR && this.tryOpenKeyDoor(rightC, r)) continue;
+        if (this.isSolidTileAt(rightC, r)) {
           pl.x = rightC * TILE_SIZE - pl.w;
           pl.vx = 0;
           break;
@@ -672,7 +937,8 @@ export class PlatformerEngine {
     } else if (pl.vx < 0) {
       const leftC = Math.floor(pl.x / TILE_SIZE);
       for (let r = topR; r <= botR; r++) {
-        if (this.isSolid(this.tileAt(leftC, r))) {
+        if (this.tileAt(leftC, r) === TILES.KEY_DOOR && this.tryOpenKeyDoor(leftC, r)) continue;
+        if (this.isSolidTileAt(leftC, r)) {
           pl.x = (leftC + 1) * TILE_SIZE;
           pl.vx = 0;
           break;
@@ -691,12 +957,13 @@ export class PlatformerEngine {
       for (let c = leftC; c <= rightC; c++) {
         const t = this.tileAt(c, botR);
         const tileTop = botR * TILE_SIZE;
+        const solid = this.isSolidTileAt(c, botR);
         const hitOneWay =
           ONEWAY_TILES.has(t) &&
           prevBottom <= tileTop + 3 &&
           !this.input.down &&
           pl.dropThroughTimer <= 0;
-        if (this.isSolid(t) || hitOneWay) {
+        if (solid || hitOneWay) {
           if (!landed) {
             pl.y = tileTop - pl.h;
             pl.vy = 0;
@@ -704,6 +971,25 @@ export class PlatformerEngine {
             landed = true;
           }
           if (t === TILES.ICE) pl.onIce = true;
+          if (t === TILES.CRUMBLE) {
+            const ckey = `${c},${botR}`;
+            if (!this.crumbleStates.has(ckey)) {
+              this.crumbleStates.set(ckey, { state: 'shaking', timer: 0.45 });
+            }
+          }
+        }
+      }
+
+      // Check landing on Moving Platforms
+      if (!landed && !this.input.down && pl.dropThroughTimer <= 0) {
+        for (const plat of this.movingPlatforms) {
+          const horizOverlap = pl.x + pl.w > plat.x + 1 && pl.x < plat.x + plat.w - 1;
+          if (horizOverlap && prevBottom <= plat.y + 4 && pl.y + pl.h >= plat.y) {
+            pl.y = plat.y - pl.h;
+            pl.vy = 0;
+            pl.onGround = true;
+            break;
+          }
         }
       }
     } else if (pl.vy < 0) {
@@ -714,13 +1000,12 @@ export class PlatformerEngine {
       let bestTile = TILES.EMPTY;
 
       for (let c = leftC; c <= rightC; c++) {
-        const t = this.tileAt(c, topR);
-        if (this.isSolid(t)) {
+        if (this.isSolidTileAt(c, topR)) {
           const dist = Math.abs((c + 0.5) * TILE_SIZE - centerX);
           if (dist < bestDist) {
             bestDist = dist;
             bestCol = c;
-            bestTile = t;
+            bestTile = this.tileAt(c, topR);
           }
         }
       }
@@ -751,6 +1036,7 @@ export class PlatformerEngine {
   shatterBlock(c, r) {
     this.grid[r][c] = TILES.EMPTY;
     this.sfx('break');
+    this.onHaptic(12);
     this.triggerShake(3.5, 0.12);
     this.spawnParticles(c * TILE_SIZE + 8, r * TILE_SIZE + 8, '#8ea2b8', 12, 130, 380, 3);
   }
@@ -761,9 +1047,12 @@ export class PlatformerEngine {
     const topR = Math.floor(pl.y / TILE_SIZE);
     const botR = Math.floor((pl.y + pl.h - 0.1) / TILE_SIZE);
 
+    this.activeSign = null;
+
     for (let r = topR; r <= botR; r++) {
       for (let c = leftC; c <= rightC; c++) {
         const t = this.tileAt(c, r);
+        const key = `${c},${r}`;
         const cx = c * TILE_SIZE + 8;
         const cy = r * TILE_SIZE + 8;
 
@@ -772,14 +1061,47 @@ export class PlatformerEngine {
           this.coins++;
           this.sfx('coin');
           this.spawnParticles(cx, cy, '#ffd23f', 8, 70, 120, 2);
+        } else if (t === TILES.KEY) {
+          this.grid[r][c] = TILES.EMPTY;
+          this.keys++;
+          this.sfx('powerup');
+          this.onHaptic(12);
+          this.spawnParticles(cx, cy, '#ffd23f', 12, 90, 110, 3);
+          this.onPickup('GOLD KEY FOUND!', 'Walk into a locked Key Door to open it');
+        } else if (t === TILES.SWITCH) {
+          this.activateSwitch(c, r);
+        } else if (t === TILES.SIGN) {
+          const text = this.contraptions.signs?.[key] || 'Watch out ahead!';
+          this.activeSign = { x: cx, y: r * TILE_SIZE, text };
+        } else if (t === TILES.WARP_DOOR && pl.warpCooldown <= 0) {
+          const warp = this.contraptions.warps?.[key];
+          const defaultNext = this.roomStates.length > 1
+            ? (this.currentRoomIndex + 1) % this.roomStates.length
+            : this.currentRoomIndex;
+          const targetIdx = warp ? warp.targetRoom : defaultNext;
+          if (targetIdx !== this.currentRoomIndex) {
+            this.warpToRoom(targetIdx, this.currentRoomIndex);
+            return;
+          }
         } else if (t === TILES.HEART) {
           this.grid[r][c] = TILES.EMPTY;
           pl.hp = Math.min(pl.maxHp, pl.hp + 1);
           this.sfx('powerup');
           this.spawnParticles(cx, cy, '#e84138', 10, 80, 90, 3);
         } else if (t === TILES.CHECKPOINT) {
-          if (!this.activeCheckpoint || this.activeCheckpoint.c !== c || this.activeCheckpoint.r !== r) {
-            this.activeCheckpoint = { c, r, x: c * TILE_SIZE + 2, y: r * TILE_SIZE + 2 };
+          if (
+            !this.activeCheckpoint ||
+            this.activeCheckpoint.roomIndex !== this.currentRoomIndex ||
+            this.activeCheckpoint.c !== c ||
+            this.activeCheckpoint.r !== r
+          ) {
+            this.activeCheckpoint = {
+              roomIndex: this.currentRoomIndex,
+              c,
+              r,
+              x: c * TILE_SIZE + 2,
+              y: r * TILE_SIZE + 2,
+            };
             this.sfx('powerup');
             this.spawnParticles(cx, cy - 4, '#7be05a', 12, 90, 80, 3);
             this.onPickup('SAVE BEACON ACTIVATED!', 'You will respawn here if knocked out');
@@ -819,11 +1141,10 @@ export class PlatformerEngine {
           pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
           pl.squashX = 0.72;
           pl.squashY = 1.32;
-          this.springAnim.set(`${c},${r}`, 0.2);
+          this.springAnim.set(key, 0.2);
           this.sfx('spring');
           this.spawnParticles(cx, cy, '#ffd23f', 8, 90, 140, 2);
         } else if (t === TILES.LAVA) {
-          // Magma pits respawn cleanly rather than bouncing and falling through into void
           this.hurtPlayer(99);
           return;
         } else if (HAZARD_TILES.has(t)) {
@@ -854,10 +1175,14 @@ export class PlatformerEngine {
     pl.onLadder = false;
     pl.jumpCuttable = false;
     this.sfx('hurt');
+    this.onHaptic(22);
     this.triggerShake(5, 0.2);
     this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h / 2, '#e84138', 12, 110, 240, 3);
 
     if (pl.hp <= 0) {
+      if (this.activeCheckpoint && this.activeCheckpoint.roomIndex !== this.currentRoomIndex) {
+        this.bindActiveRoom(this.activeCheckpoint.roomIndex);
+      }
       const target = this.activeCheckpoint || this.spawnPos;
       pl.x = target.x;
       pl.y = target.y;
@@ -873,6 +1198,7 @@ export class PlatformerEngine {
       pl.ladderCooldown = 0;
       pl.dropThroughTimer = 0;
       pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
+      this.enemyProjectiles = [];
       return true;
     }
 
@@ -880,6 +1206,25 @@ export class PlatformerEngine {
     pl.vy = -210;
     pl.vx = -pl.facing * 120;
     return false;
+  }
+
+  damageEnemy(e, dmg = 1) {
+    e.hp -= dmg;
+    e.hurtTimer = 0.16;
+    if (e.hp <= 0) {
+      e.alive = false;
+      this.sfx(e.isBoss ? 'powerup' : 'break');
+      this.onHaptic(e.isBoss ? [20, 35, 25] : 12);
+      this.triggerShake(e.isBoss ? 7 : 3, e.isBoss ? 0.35 : 0.1);
+      this.spawnParticles(e.x + e.w / 2, e.y + e.h / 2, '#ff8c42', e.isBoss ? 30 : 14, e.isBoss ? 170 : 125, 220, e.isBoss ? 4 : 3);
+      if (e.isBoss) {
+        this.spawnParticles(e.x + e.w / 2, e.y + e.h / 2, '#ffd23f', 26, 150, 140, 3);
+        this.onPickup('BOSS DEFEATED!', 'The arena is clear!');
+      }
+    } else {
+      this.sfx('stomp');
+      this.spawnParticles(e.x + e.w / 2, e.y + e.h / 2, '#73c8ff', 6, 85, 80, 2);
+    }
   }
 
   updateProjectiles(dt) {
@@ -892,13 +1237,26 @@ export class PlatformerEngine {
         continue;
       }
 
-      // Tile collision
       const c = Math.floor((b.x + b.w / 2) / TILE_SIZE);
       const r = Math.floor((b.y + b.h / 2) / TILE_SIZE);
       const t = this.tileAt(c, r);
-      if (this.isSolid(t)) {
+
+      // Shooting a Switch flips it!
+      if (t === TILES.SWITCH) {
+        this.activateSwitch(c, r);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      if (this.isSolidTileAt(c, r)) {
+        const key = `${c},${r}`;
         if (t === TILES.CRACKED) {
           this.shatterBlock(c, r);
+        } else if (t === TILES.LOCKED_DOOR && !this.wiredTargets.has(key)) {
+          // Unwired Metroid Blue Blast Door opens when shot!
+          this.grid[r][c] = TILES.EMPTY;
+          this.sfx('door');
+          this.spawnParticles(c * TILE_SIZE + 8, r * TILE_SIZE + 8, '#73c8ff', 12, 110, 140, 3);
         } else {
           this.spawnParticles(b.x + 3, b.y + 2, '#73c8ff', 5, 70, 40, 2);
         }
@@ -906,24 +1264,42 @@ export class PlatformerEngine {
         continue;
       }
 
-      // Enemy hit
       for (const e of this.enemies) {
         if (!e.alive) continue;
         if (this.aabb(b, e)) {
-          e.hp -= 1;
-          e.hurtTimer = 0.14;
           this.projectiles.splice(i, 1);
-          if (e.hp <= 0) {
-            e.alive = false;
-            this.sfx('break');
-            this.triggerShake(3, 0.1);
-            this.spawnParticles(e.x + e.w / 2, e.y + e.h / 2, '#ff8c42', 14, 125, 220, 3);
+          if (e.blastable) {
+            this.damageEnemy(e, 1);
           } else {
-            this.sfx('stomp');
-            this.spawnParticles(e.x + e.w / 2, e.y + e.h / 2, '#73c8ff', 6, 85, 80, 2);
+            this.spawnParticles(b.x + 3, b.y + 2, '#8d95a6', 5, 80, 80, 2);
           }
           break;
         }
+      }
+    }
+  }
+
+  updateEnemyProjectiles(dt) {
+    const pl = this.player;
+    for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+      const orb = this.enemyProjectiles[i];
+      orb.x += orb.vx * dt;
+      orb.y += orb.vy * dt;
+      orb.life -= dt;
+      if (orb.life <= 0) {
+        this.enemyProjectiles.splice(i, 1);
+        continue;
+      }
+      const c = Math.floor((orb.x + orb.w / 2) / TILE_SIZE);
+      const r = Math.floor((orb.y + orb.h / 2) / TILE_SIZE);
+      if (this.isSolidTileAt(c, r)) {
+        this.spawnParticles(orb.x + 3, orb.y + 3, '#ff8c42', 4, 60, 40, 2);
+        this.enemyProjectiles.splice(i, 1);
+        continue;
+      }
+      if (this.aabb(orb, pl)) {
+        this.enemyProjectiles.splice(i, 1);
+        this.hurtPlayer(1);
       }
     }
   }
@@ -936,7 +1312,6 @@ export class PlatformerEngine {
     for (const e of this.enemies) {
       if (!e.alive) continue;
 
-      // Activate only once near player so off-screen enemies don't suicide before arrival
       if (!e.activated) {
         if (Math.abs(e.x - pl.x) < 270) {
           e.activated = true;
@@ -948,12 +1323,53 @@ export class PlatformerEngine {
       if (e.hurtTimer > 0) e.hurtTimer = Math.max(0, e.hurtTimer - dt);
       const prevEnemyY = e.y;
 
-      if (e.type === TILES.ENEMY_FLYER) {
+      if (e.type === TILES.ENEMY_TURRET) {
+        // Stationary turret aims at player and shoots dodgeable plasma orbs
+        const dx = pl.x + pl.w / 2 - (e.x + e.w / 2);
+        const dy = pl.y + pl.h / 2 - (e.y + e.h / 2);
+        e.vx = dx >= 0 ? 1 : -1; // facing only
+        e.fireTimer -= dt;
+        if (e.fireTimer <= 0 && Math.abs(dx) < 220) {
+          e.fireTimer = 1.85;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          const spd = 115;
+          this.enemyProjectiles.push({
+            x: e.x + e.w / 2 - 3,
+            y: e.y + 5,
+            w: 6,
+            h: 6,
+            vx: (dx / dist) * spd,
+            vy: (dy / dist) * spd * 0.4,
+            life: 2.4,
+          });
+          this.sfx('blaster');
+        }
+      } else if (e.type === TILES.ENEMY_CHASER) {
+        // Swoops smoothly toward hero within sight radius
+        const dx = pl.x + pl.w / 2 - (e.x + e.w / 2);
+        const dy = pl.y + pl.h / 2 - (e.y + e.h / 2);
+        const dist = Math.hypot(dx, dy);
+        if (dist > 4 && dist < 210) {
+          const spd = Math.max(24, e.speed);
+          e.vx += ((dx / dist) * spd - e.vx) * Math.min(1, dt * 4);
+          e.vy += ((dy / dist) * spd - e.vy) * Math.min(1, dt * 4);
+        } else {
+          e.vx *= 0.94;
+          e.vy *= 0.94;
+        }
+        const nextX = e.x + e.vx * dt;
+        const sideC = Math.floor((e.vx > 0 ? nextX + e.w : nextX) / TILE_SIZE);
+        const midR = Math.floor((e.y + e.h / 2) / TILE_SIZE);
+        if (!this.isSolidTileAt(sideC, midR)) e.x = nextX;
+        const nextY = e.y + e.vy * dt;
+        const midC = Math.floor((e.x + e.w / 2) / TILE_SIZE);
+        const vertR = Math.floor((e.vy > 0 ? nextY + e.h : nextY) / TILE_SIZE);
+        if (!this.isSolidTileAt(midC, vertR)) e.y = nextY;
+      } else if (e.type === TILES.ENEMY_FLYER) {
         e.phase += dt * 3.4;
         e.x += e.vx * dt;
         e.y = e.startY + Math.sin(e.phase) * 14;
 
-        // Keep Flyer patrolling within ±5.5 tiles of home and push cleanly out of solid walls
         const patrolRadius = 5.5 * TILE_SIZE;
         if (e.x > e.startX + patrolRadius) {
           e.x = e.startX + patrolRadius;
@@ -965,18 +1381,42 @@ export class PlatformerEngine {
 
         const checkC = Math.floor((e.vx > 0 ? e.x + e.w : e.x) / TILE_SIZE);
         const midR = Math.floor((e.y + e.h / 2) / TILE_SIZE);
-        if (this.isSolid(this.tileAt(checkC, midR))) {
+        if (this.isSolidTileAt(checkC, midR)) {
           e.x = e.vx > 0 ? checkC * TILE_SIZE - e.w : (checkC + 1) * TILE_SIZE;
           e.vx = -e.vx;
         }
       } else {
-        // Grounded enemies: check hop trigger BEFORE applying gravity
-        if (e.type === TILES.ENEMY_HOPPER) {
+        // Grounded enemies: Walker, Edge, Hopper, and Boss!
+        if (e.type === TILES.ENEMY_HOPPER || e.isBoss) {
           e.hopTimer -= dt;
           if (e.hopTimer <= 0 && e.onGround) {
-            e.vy = -255;
+            e.vy = e.isBoss ? -290 : -255;
             e.onGround = false;
-            e.hopTimer = 1.15;
+            e.hopTimer = e.isBoss ? 1.9 : 1.15;
+            if (e.isBoss) {
+              // Boss steers toward hero on leap
+              e.vx = (pl.x > e.x ? 1 : -1) * Math.max(45, e.speed);
+            }
+          }
+        }
+
+        if (e.isBoss) {
+          e.fireTimer -= dt;
+          if (e.fireTimer <= 0) {
+            e.fireTimer = 2.1;
+            const dir = pl.x >= e.x ? 1 : -1;
+            for (const vyOff of [-28, 0]) {
+              this.enemyProjectiles.push({
+                x: e.x + e.w / 2 - 3,
+                y: e.y + 10,
+                w: 7,
+                h: 7,
+                vx: dir * 135,
+                vy: vyOff,
+                life: 2.2,
+              });
+            }
+            this.sfx('blaster');
           }
         }
 
@@ -989,7 +1429,7 @@ export class PlatformerEngine {
         const sideC = Math.floor((e.vx > 0 ? e.x + e.w : e.x) / TILE_SIZE);
         let hitWall = false;
         for (let r = topR; r <= botR; r++) {
-          if (this.isSolid(this.tileAt(sideC, r))) {
+          if (this.isSolidTileAt(sideC, r)) {
             hitWall = true;
             break;
           }
@@ -1008,31 +1448,28 @@ export class PlatformerEngine {
           const floorR = Math.floor((e.y + e.h) / TILE_SIZE);
           for (let c = leftC; c <= rightC; c++) {
             const t = this.tileAt(c, floorR);
-            if (this.isSolid(t) || ONEWAY_TILES.has(t)) {
+            if (this.isSolidTileAt(c, floorR) || ONEWAY_TILES.has(t)) {
               e.y = floorR * TILE_SIZE - e.h;
               e.vy = 0;
               e.onGround = true;
               break;
             }
           }
-          // Edge-Smart enemy checks ledge ahead (and avoids 60Hz jitter on 1-tile pillars)
-          if (e.onGround && e.type === TILES.ENEMY_EDGE) {
+          if (e.onGround && (e.type === TILES.ENEMY_EDGE || e.isBoss)) {
             const aheadC = Math.floor((e.vx > 0 ? e.x + e.w + 2 : e.x - 2) / TILE_SIZE);
             const behindC = Math.floor((e.vx > 0 ? e.x - 2 : e.x + e.w + 2) / TILE_SIZE);
-            const belowAhead = this.tileAt(aheadC, floorR);
-            const belowBehind = this.tileAt(behindC, floorR);
-            const hasAhead = this.isSolid(belowAhead) || ONEWAY_TILES.has(belowAhead);
-            const hasBehind = this.isSolid(belowBehind) || ONEWAY_TILES.has(belowBehind);
+            const hasAhead = this.isSolidTileAt(aheadC, floorR) || ONEWAY_TILES.has(this.tileAt(aheadC, floorR));
+            const hasBehind = this.isSolidTileAt(behindC, floorR) || ONEWAY_TILES.has(this.tileAt(behindC, floorR));
             if (!hasAhead && hasBehind) {
               e.vx = -e.vx;
-            } else if (!hasAhead && !hasBehind) {
+            } else if (!hasAhead && !hasBehind && !e.isBoss) {
               e.x = Math.floor((e.x + e.w / 2) / TILE_SIZE) * TILE_SIZE + 1;
             }
           }
         } else {
           const ceilR = Math.floor(e.y / TILE_SIZE);
           for (let c = leftC; c <= rightC; c++) {
-            if (this.isSolid(this.tileAt(c, ceilR))) {
+            if (this.isSolidTileAt(c, ceilR)) {
               e.y = (ceilR + 1) * TILE_SIZE;
               e.vy = 0;
               break;
@@ -1040,34 +1477,30 @@ export class PlatformerEngine {
           }
         }
 
-        // Cull enemies that fall into pits/lava
         if (e.y > this.rows * TILE_SIZE + 64) {
           e.alive = false;
           continue;
         }
       }
 
-      // Player vs Enemy interaction
+      // Player vs Enemy
       if (this.aabb(pl, e)) {
         const playerFalling = prevPlayerVy > 0 || stompedThisFrame || pl.stompGraceTimer > 0;
-        const playerAbove = pl.y + pl.h - Math.max(0, prevPlayerVy) * dt <= Math.min(e.y, prevEnemyY) + 8;
-        const isStomp = pl.abilities.stomp && playerFalling && (playerAbove || stompedThisFrame);
+        const playerAbove = pl.y + pl.h - Math.max(0, prevPlayerVy) * dt <= Math.min(e.y, prevEnemyY) + (e.isBoss ? 12 : 8);
+        const isStomp = pl.abilities.stomp && e.stompable && playerFalling && (playerAbove || stompedThisFrame);
 
         if (isStomp) {
-          e.alive = false;
           stompedThisFrame = true;
           pl.stompGraceTimer = 0.08;
           pl.vy = this.input.jump || this.input.up
             ? -this.project.physics.jumpPower * 0.95
-            : -this.project.physics.jumpPower * 0.62;
+            : -this.project.physics.jumpPower * 0.65;
           pl.jumpCuttable = false;
           pl.dashTimer = 0;
           pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
           pl.squashX = 1.25;
           pl.squashY = 0.78;
-          this.sfx('stomp');
-          this.triggerShake(2.5, 0.09);
-          this.spawnParticles(e.x + e.w / 2, e.y + e.h / 2, '#ffd23f', 10, 100, 240, 3);
+          this.damageEnemy(e, 1);
         } else {
           this.hurtPlayer(1);
         }
@@ -1093,7 +1526,6 @@ export class PlatformerEngine {
   render(ctx, viewW, viewH, frameDt = 1 / 60) {
     if (!this.player) return;
 
-    // Fit level cleanly with generous horizontal visibility on narrow mobile portrait screens
     const worldH = this.rows * TILE_SIZE;
     const worldW = this.cols * TILE_SIZE;
     const minScale = viewW < 520 ? 1.5 : 2;
@@ -1101,11 +1533,10 @@ export class PlatformerEngine {
     if (viewW < 520) {
       rawScale = Math.max(1.5, Math.min(rawScale, viewW / (14 * TILE_SIZE)));
     }
-    const scale = Math.round(rawScale * 2) / 2; // snap to 0.5x steps to minimize pixel shimmer
+    const scale = Math.round(rawScale * 2) / 2;
     const visW = viewW / scale;
     const visH = viewH / scale;
 
-    // Framerate-independent smooth camera follow
     const targetCamX = Math.max(
       0,
       Math.min(Math.max(0, worldW - visW), this.player.x + this.player.facing * 24 - visW * 0.45)
@@ -1125,7 +1556,7 @@ export class PlatformerEngine {
       shakeY = Math.round((Math.random() - 0.5) * 2 * this.shakeMag);
     }
 
-    drawWorldBackground(ctx, this.project.theme, this.camX * scale, viewW, viewH, this.time);
+    drawWorldBackground(ctx, this.theme, this.camX * scale, viewW, viewH, this.time);
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -1142,13 +1573,27 @@ export class PlatformerEngine {
       for (let c = startC; c <= endC; c++) {
         const t = this.grid[r][c];
         if (t === TILES.EMPTY) continue;
-        const x = c * TILE_SIZE;
+        let x = c * TILE_SIZE;
         let y = r * TILE_SIZE;
         const key = `${c},${r}`;
 
-        // Gentle bob for coins, hearts, upgrades
+        // Crumble block shake or broken ghost outline
+        if (t === TILES.CRUMBLE) {
+          const st = this.crumbleStates.get(key);
+          if (st && st.state === 'broken') {
+            ctx.strokeStyle = 'rgba(179, 137, 109, 0.35)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x + 2, y + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+            continue;
+          }
+          if (st && st.state === 'shaking') {
+            x += Math.sin(this.time * 55) * 1.2;
+          }
+        }
+
         if (
           t === TILES.COIN ||
+          t === TILES.KEY ||
           t === TILES.HEART ||
           t === TILES.POWER_BLASTER ||
           t === TILES.POWER_DOUBLEJUMP ||
@@ -1157,7 +1602,6 @@ export class PlatformerEngine {
           y += Math.sin(this.time * 4.5 + c * 0.7) * 1.5;
         }
 
-        // Bump offset for ? blocks / bricks
         if (this.bumpedBlocks.has(key)) {
           y -= Math.sin((this.bumpedBlocks.get(key) / 0.16) * Math.PI) * 5;
         }
@@ -1172,33 +1616,55 @@ export class PlatformerEngine {
           }
         }
 
-        // Active checkpoint beacon glow
-        if (t === TILES.CHECKPOINT && this.activeCheckpoint && this.activeCheckpoint.c === c && this.activeCheckpoint.r === r) {
+        if (
+          t === TILES.CHECKPOINT &&
+          this.activeCheckpoint &&
+          this.activeCheckpoint.roomIndex === this.currentRoomIndex &&
+          this.activeCheckpoint.c === c &&
+          this.activeCheckpoint.r === r
+        ) {
           ctx.fillStyle = 'rgba(123, 224, 90, 0.35)';
           ctx.fillRect(x + 4, y + 1, 8, 8);
         }
       }
     }
 
-    // Draw enemies
+    // Draw Moving Platforms (2 tiles wide + subtle track dots)
+    const platSpr = this.spriteRenderer.getCanvas('moving_platform');
+    for (const plat of this.movingPlatforms) {
+      ctx.save();
+      ctx.strokeStyle = plat.powered ? 'rgba(115, 200, 255, 0.25)' : 'rgba(255, 140, 66, 0.25)';
+      ctx.setLineDash([2, 3]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(plat.startX + plat.w / 2, plat.startY + 4);
+      ctx.lineTo(plat.endX + plat.w / 2, plat.endY + 4);
+      ctx.stroke();
+      ctx.restore();
+
+      if (platSpr) {
+        ctx.drawImage(platSpr, Math.floor(plat.x), Math.floor(plat.y));
+        ctx.drawImage(platSpr, Math.floor(plat.x + TILE_SIZE), Math.floor(plat.y));
+      }
+    }
+
+    // Draw enemies & Boss
     for (const e of this.enemies) {
       if (!e.alive) continue;
-      const spriteKey =
-        e.type === TILES.ENEMY_WALKER ? 'enemy_walker' :
-        e.type === TILES.ENEMY_EDGE ? 'enemy_edge' :
-        e.type === TILES.ENEMY_HOPPER ? 'enemy_hopper' : 'enemy_flyer';
+      const spriteKey = DEFAULT_ENEMY_CONFIG[ENEMY_KEY_BY_TILE[e.type]]?.sprite || 'enemy_walker';
       const spr = this.spriteRenderer.getCanvas(spriteKey);
       if (spr) {
+        const drawSize = e.isBoss ? TILE_SIZE * 2 : TILE_SIZE;
         ctx.save();
         ctx.translate(Math.floor(e.x + e.w / 2), Math.floor(e.y + e.h / 2));
         if (e.vx > 0) ctx.scale(-1, 1);
-        if (e.hurtTimer > 0) ctx.globalAlpha = 0.55;
-        ctx.drawImage(spr, -TILE_SIZE / 2, -TILE_SIZE / 2 - 1);
+        if (e.hurtTimer > 0) ctx.globalAlpha = 0.5;
+        ctx.drawImage(spr, -drawSize / 2, -drawSize / 2 - (e.isBoss ? 2 : 1), drawSize, drawSize);
         ctx.restore();
       }
     }
 
-    // Draw blaster bolts
+    // Draw player blaster bolts
     for (const b of this.projectiles) {
       ctx.fillStyle = '#73c8ff';
       ctx.fillRect(Math.floor(b.x - 1), Math.floor(b.y - 1), b.w + 2, b.h + 2);
@@ -1206,15 +1672,29 @@ export class PlatformerEngine {
       ctx.fillRect(Math.floor(b.x), Math.floor(b.y), b.w, b.h);
     }
 
-    // Draw hero
+    // Draw enemy plasma orbs
+    for (const orb of this.enemyProjectiles) {
+      ctx.fillStyle = '#e84138';
+      ctx.fillRect(Math.floor(orb.x - 1), Math.floor(orb.y - 1), orb.w + 2, orb.h + 2);
+      ctx.fillStyle = '#ffd23f';
+      ctx.fillRect(Math.floor(orb.x), Math.floor(orb.y), orb.w, orb.h);
+    }
+
+    // Draw hero (multi-frame Run 1 / Run 2 + Shoot + Jump!)
     const pl = this.player;
     const blinkHide = pl.invulnTimer > 0 && Math.floor(pl.invulnTimer * 18) % 2 === 0;
     if (!blinkHide) {
       let heroKey = 'hero_idle';
-      if (!pl.onGround && !pl.onLadder) heroKey = 'hero_jump';
-      else if ((Math.abs(pl.vx) > 15 || (pl.onLadder && Math.abs(pl.vy) > 10)) && Math.floor(this.time * 9) % 2 === 0) heroKey = 'hero_run';
+      if (pl.shootAnimTimer > 0) {
+        heroKey = 'hero_shoot';
+      } else if (!pl.onGround && !pl.onLadder) {
+        heroKey = 'hero_jump';
+      } else if (Math.abs(pl.vx) > 15 || (pl.onLadder && Math.abs(pl.vy) > 10)) {
+        const frame = Math.floor(this.time * 10) % 4;
+        heroKey = frame === 1 ? 'hero_run' : frame === 3 ? 'hero_run2' : 'hero_idle';
+      }
 
-      const heroSpr = this.spriteRenderer.getCanvas(heroKey);
+      const heroSpr = this.spriteRenderer.getCanvas(heroKey) || this.spriteRenderer.getCanvas('hero_idle');
       if (heroSpr) {
         ctx.save();
         ctx.translate(Math.floor(pl.x + pl.w / 2), Math.floor(pl.y + pl.h));
@@ -1233,12 +1713,63 @@ export class PlatformerEngine {
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    // Draw crisp NES/SNES HUD overlay
+    // Draw active Signpost speech bubble in crisp screen space!
+    if (this.activeSign) {
+      const sx = (this.activeSign.x - Math.floor(this.camX)) * scale;
+      const sy = (this.activeSign.y - Math.floor(this.camY)) * scale - 14;
+      this.renderSignBubble(ctx, sx, sy, this.activeSign.text, viewW);
+    }
+
+    // Room Warp flash
+    if (this.warpFlashTimer > 0) {
+      ctx.fillStyle = `rgba(115, 200, 255, ${(this.warpFlashTimer / 0.28) * 0.45})`;
+      ctx.fillRect(0, 0, viewW, viewH);
+    }
+
     this.renderHud(ctx, viewW, viewH);
+  }
+
+  renderSignBubble(ctx, x, y, text, viewW) {
+    ctx.save();
+    ctx.font = '600 12px "Space Grotesk", sans-serif';
+    const maxW = Math.min(260, viewW - 24);
+    const words = text.split(' ');
+    const lines = [];
+    let cur = '';
+    for (const w of words) {
+      const test = cur ? `${cur} ${w}` : w;
+      if (ctx.measureText(test).width > maxW - 20 && cur) {
+        lines.push(cur);
+        cur = w;
+      } else {
+        cur = test;
+      }
+    }
+    if (cur) lines.push(cur);
+
+    const boxW = Math.min(maxW, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 22);
+    const boxH = lines.length * 16 + 14;
+    const bx = Math.max(10, Math.min(viewW - boxW - 10, x - boxW / 2));
+    const by = Math.max(52, y - boxH);
+
+    ctx.fillStyle = 'rgba(18, 22, 32, 0.94)';
+    ctx.strokeStyle = 'rgba(230, 168, 37, 0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, boxH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f2efe7';
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, bx + 11, by + 18 + idx * 16);
+    });
+    ctx.restore();
   }
 
   spriteKeyForTile(t, key) {
     if (t === TILES.QUESTION && this.usedQuestions.has(key)) return 'question_used';
+    if (t === TILES.SWITCH) return this.activatedSwitches.has(key) ? 'switch_on' : 'switch_off';
     switch (t) {
       case TILES.GRASS: return 'grass';
       case TILES.DIRT: return 'dirt';
@@ -1246,7 +1777,13 @@ export class PlatformerEngine {
       case TILES.STONE: return 'stone';
       case TILES.QUESTION: return 'question';
       case TILES.CRACKED: return 'cracked';
+      case TILES.CRUMBLE: return 'crumble';
       case TILES.PLATFORM: return 'platform';
+      case TILES.LOCKED_DOOR: return 'locked_door';
+      case TILES.KEY: return 'key';
+      case TILES.KEY_DOOR: return 'key_door';
+      case TILES.SIGN: return 'sign';
+      case TILES.WARP_DOOR: return 'warp_door';
       case TILES.LADDER: return 'ladder';
       case TILES.ICE: return 'ice';
       case TILES.SPRING: return 'spring';
@@ -1281,6 +1818,11 @@ export class PlatformerEngine {
     const coinTextW = ctx.measureText(coinStr).width;
     const heartSpr = this.spriteRenderer.getCanvas('heart');
     const coinSpr = this.spriteRenderer.getCanvas('coin');
+    const keySpr = this.spriteRenderer.getCanvas('key');
+
+    const hasKeys = this.keys > 0;
+    const keyStr = String(this.keys);
+    const keyExtraW = hasKeys ? iconSize + 4 + ctx.measureText(keyStr).width + 10 : 0;
 
     const useNumericHp = compact && pl.maxHp > 4;
     let coinX;
@@ -1290,7 +1832,7 @@ export class PlatformerEngine {
       const hpStr = `${pl.hp}/${pl.maxHp}`;
       const hpTextW = ctx.measureText(hpStr).width;
       coinX = pad + 8 + iconSize + 4 + hpTextW + 10;
-      leftPillW = coinX - pad + iconSize + 4 + coinTextW + 10;
+      leftPillW = coinX - pad + iconSize + 4 + coinTextW + keyExtraW + 10;
 
       ctx.fillStyle = 'rgba(15, 18, 26, 0.8)';
       ctx.beginPath();
@@ -1303,7 +1845,7 @@ export class PlatformerEngine {
     } else {
       const heartStep = compact ? 15 : 20;
       coinX = Math.max(pad + (compact ? 74 : 106), pad + 14 + pl.maxHp * heartStep);
-      leftPillW = coinX - pad + iconSize + 4 + coinTextW + (compact ? 10 : 14);
+      leftPillW = coinX - pad + iconSize + 4 + coinTextW + keyExtraW + (compact ? 10 : 14);
 
       ctx.fillStyle = 'rgba(15, 18, 26, 0.8)';
       ctx.beginPath();
@@ -1320,10 +1862,16 @@ export class PlatformerEngine {
       ctx.globalAlpha = 1;
     }
 
-    // Coin count
     if (coinSpr) ctx.drawImage(coinSpr, coinX, iconY, iconSize, iconSize);
     ctx.fillStyle = '#ffd23f';
     ctx.fillText(coinStr, coinX + iconSize + 4, textY);
+
+    if (hasKeys) {
+      const kx = coinX + iconSize + 4 + coinTextW + 10;
+      if (keySpr) ctx.drawImage(keySpr, kx, iconY, iconSize, iconSize);
+      ctx.fillStyle = '#fff4a3';
+      ctx.fillText(keyStr, kx + iconSize + 3, textY);
+    }
 
     // Right HUD pill: Active Abilities (full width) + Timer
     const badges = [];
@@ -1343,6 +1891,30 @@ export class PlatformerEngine {
     ctx.fill();
     ctx.fillStyle = '#f2efe7';
     ctx.fillText(hudText, viewW - tw - pad + (compact ? 9 : 12), textY);
+
+    // Dedicated Arena Boss Health Bar when an activated Boss is alive!
+    const boss = this.enemies.find((e) => e.isBoss && e.alive && e.activated);
+    if (boss) {
+      const barW = Math.min(260, viewW - 40);
+      const bx = Math.floor((viewW - barW) / 2);
+      const by = compact ? pad + pillH + 8 : pad;
+      ctx.fillStyle = 'rgba(15, 18, 26, 0.86)';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, barW, 28, 7);
+      ctx.fill();
+
+      ctx.font = '700 10px "Silkscreen", monospace';
+      ctx.fillStyle = '#ff9a96';
+      ctx.fillText('BOSS', bx + 9, by + 18);
+
+      const trackX = bx + 54;
+      const trackW = barW - 64;
+      ctx.fillStyle = '#2b2028';
+      ctx.fillRect(trackX, by + 9, trackW, 10);
+      const pct = Math.max(0, Math.min(1, boss.hp / Math.max(1, boss.maxHp)));
+      ctx.fillStyle = '#e84138';
+      ctx.fillRect(trackX, by + 9, Math.round(trackW * pct), 10);
+    }
 
     ctx.restore();
   }
