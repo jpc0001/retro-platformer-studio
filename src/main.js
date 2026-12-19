@@ -13,6 +13,7 @@ import { PlatformerEngine } from './engine.js';
 import { LevelEditor } from './levelEditor.js';
 import { PixelEditor } from './pixelEditor.js';
 import { GamesModal } from './gamesModal.js';
+import { TouchGamepad, triggerHaptic } from './touchControls.js';
 import {
   SHARE_HASH_PREFIX,
   encodeSharedGame,
@@ -24,9 +25,18 @@ const store = new ProjectStore();
 const audio = new RetroAudio();
 const spriteRenderer = new SpriteRenderer(store.project.sprites);
 
+function isMobileViewport() {
+  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const portraitPhone = window.innerWidth <= 768;
+  const landscapePhone = window.innerHeight <= 540 && window.innerWidth <= 960;
+  return coarse || portraitPhone || landscapePhone;
+}
+
 let activeTab = 'level';
 let isPlaying = false;
-let touchPadEnabled = 'ontouchstart' in window && navigator.maxTouchPoints > 0;
+let waitingForTapStart = false;
+let wakeLockSentinel = null;
+let touchPadEnabled = isMobileViewport() || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
 let pickupToastTimer = null;
 let statusToastTimer = null;
 
@@ -46,10 +56,8 @@ const heldActionKeys = {
   dash: new Set(),
 };
 
-// Track active touch pointer IDs per touch button
-const activeTouchPointers = new Map(); // pointerId -> { btn, action }
-
 // DOM refs
+const appShell = document.getElementById('app');
 const mainCanvas = document.getElementById('main-canvas');
 const mainCtx = mainCanvas.getContext('2d');
 const stageContainer = document.getElementById('stage-container');
@@ -60,6 +68,7 @@ const playBtn = document.getElementById('btn-play-toggle');
 const playBtnIcon = document.getElementById('play-btn-icon');
 const playBtnLabel = document.getElementById('play-btn-label');
 const playOverlay = document.getElementById('play-overlay');
+const tapStartOverlay = document.getElementById('tap-start-overlay');
 const pickupToast = document.getElementById('pickup-toast');
 const touchControls = document.getElementById('touch-controls');
 const titleInput = document.getElementById('project-title-input');
@@ -102,9 +111,28 @@ const engine = new PlatformerEngine({
       ? 'Back to My Studio'
       : '✎ Back to Editor';
     playOverlay.classList.remove('hidden');
+    triggerHaptic([18, 40, 28]);
   },
   onPickup(title, desc) {
     showPickupToast(title, desc);
+  },
+  onAbilityChange(abilities, pulseNew) {
+    touchGamepad.syncAbilities(abilities, { pulseNew });
+  },
+  onHaptic(pattern) {
+    triggerHaptic(pattern);
+  },
+});
+
+// Handheld Sliding Multi-Touch Gamepad
+const touchGamepad = new TouchGamepad({
+  rootEl: touchControls,
+  onAction(action, isDown) {
+    if (waitingForTapStart) return;
+    engine.setKey(action, isDown);
+  },
+  onFirstTouch() {
+    audio.ensureContext();
   },
 });
 
@@ -186,6 +214,48 @@ if (typeof ResizeObserver !== 'undefined') {
 window.addEventListener('resize', resizeMainCanvas);
 resizeMainCanvas();
 
+// ===================== Wake Lock & Audio Unlock Helpers =====================
+async function acquireWakeLock() {
+  if (!isMobileViewport()) return;
+  try {
+    if (navigator.wakeLock && !wakeLockSentinel) {
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+      wakeLockSentinel.addEventListener('release', () => {
+        wakeLockSentinel = null;
+      });
+    }
+  } catch {
+    // Ignore unsupported or denied wake locks
+  }
+}
+
+function releaseWakeLock() {
+  if (wakeLockSentinel) {
+    wakeLockSentinel.release().catch(() => {});
+    wakeLockSentinel = null;
+  }
+}
+
+// One-time passive iOS/mobile audio unlock on first user interaction
+document.addEventListener(
+  'pointerdown',
+  () => {
+    audio.ensureContext();
+  },
+  { once: true, passive: true }
+);
+
+window.addEventListener('resize', () => {
+  resizeMainCanvas();
+  if (isPlaying) syncTouchPadVisibility();
+});
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => {
+    resizeMainCanvas();
+    if (isPlaying) syncTouchPadVisibility();
+  }, 120);
+});
+
 // ===================== Input & Focus Safety Helpers =====================
 function releaseAllInputs() {
   for (const set of Object.values(heldActionKeys)) set.clear();
@@ -193,16 +263,17 @@ function releaseAllInputs() {
   levelEditor.setSpacePanning(false);
   levelEditor.cancelStroke();
   pixelEditor.cancelStroke();
-  for (const { btn } of activeTouchPointers.values()) {
-    btn.classList.remove('pressed');
-  }
-  activeTouchPointers.clear();
-  document.querySelectorAll('.touch-btn.pressed').forEach((b) => b.classList.remove('pressed'));
+  touchGamepad.releaseAll();
 }
 
 window.addEventListener('blur', releaseAllInputs);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) releaseAllInputs();
+  if (document.hidden) {
+    releaseAllInputs();
+    releaseWakeLock();
+  } else if (isPlaying && !waitingForTapStart) {
+    acquireWakeLock();
+  }
 });
 
 function isTextInputFocused() {
@@ -225,6 +296,16 @@ function syncTopbarPlayDisabledState() {
   if (undoBtn) undoBtn.disabled = isPlaying || !store.canUndo();
   if (redoBtn) redoBtn.disabled = isPlaying || !store.canRedo();
   if (loadBtn) loadBtn.disabled = isPlaying;
+}
+
+function syncHandheldBar() {
+  const activeProj = sharedPreviewProject || store.project;
+  const titleEl = document.getElementById('handheld-title');
+  const sharedTag = document.getElementById('handheld-shared-tag');
+  const saveBtn = document.getElementById('btn-handheld-save');
+  if (titleEl) titleEl.textContent = activeProj.title;
+  if (sharedTag) sharedTag.classList.toggle('hidden', !sharedPreviewProject);
+  if (saveBtn) saveBtn.classList.toggle('hidden', !sharedPreviewProject);
 }
 
 function switchTab(tab) {
@@ -254,7 +335,7 @@ function switchTab(tab) {
   }
 }
 
-function startPlay() {
+function startPlay({ pauseForTapStart = false } = {}) {
   if (activeTab !== 'level') {
     switchTab('level');
   }
@@ -262,8 +343,14 @@ function startPlay() {
   if (document.activeElement && typeof document.activeElement.blur === 'function') {
     document.activeElement.blur();
   }
-  audio.ensureContext();
+  if (!pauseForTapStart) {
+    audio.ensureContext();
+    acquireWakeLock();
+  }
   isPlaying = true;
+  waitingForTapStart = Boolean(pauseForTapStart);
+  appShell.classList.add('handheld-playing');
+
   playOverlay.classList.add('hidden');
   pickupToast.classList.add('hidden');
   levelSidebar.classList.add('collapsed');
@@ -276,6 +363,15 @@ function startPlay() {
   playBtnIcon.textContent = sharedPreviewProject ? '✕' : '✎';
   playBtnLabel.textContent = sharedPreviewProject ? 'EXIT' : 'EDIT';
 
+  if (waitingForTapStart) {
+    const activeProj = sharedPreviewProject || store.project;
+    document.getElementById('tap-start-title').textContent = activeProj.title.toUpperCase();
+    tapStartOverlay.classList.remove('hidden');
+  } else {
+    tapStartOverlay.classList.add('hidden');
+  }
+
+  syncHandheldBar();
   syncTopbarPlayDisabledState();
   syncTouchPadVisibility();
   engine.spriteRenderer = sharedPreviewProject ? sharedSpriteRenderer : spriteRenderer;
@@ -289,9 +385,14 @@ function stopPlay() {
     return;
   }
   isPlaying = false;
+  waitingForTapStart = false;
+  releaseWakeLock();
+  appShell.classList.remove('handheld-playing');
+
   engine.stop();
   engine.spriteRenderer = spriteRenderer;
   releaseAllInputs();
+  tapStartOverlay.classList.add('hidden');
   playOverlay.classList.add('hidden');
   pickupToast.classList.add('hidden');
   levelSidebar.classList.remove('collapsed');
@@ -383,6 +484,18 @@ function clearShareHashFromUrl() {
   }
 }
 
+function saveSharedCopyToLibrary() {
+  if (!sharedPreviewProject) return;
+  const res = store.addSharedProject(sharedPreviewProject);
+  if (!res.ok) {
+    showStatusToast(res.error);
+    return;
+  }
+  const savedTitle = res.slot.project.title;
+  exitSharedPreview({ silent: true });
+  showStatusToast(`Saved "${savedTitle}" to My Games!`);
+}
+
 function enterSharedPreview(project) {
   if (gamesModal.isOpen()) gamesModal.close();
   if (isShareModalOpen()) closeShareModal();
@@ -391,7 +504,10 @@ function enterSharedPreview(project) {
   sharedSpriteRenderer = new SpriteRenderer(project.sprites);
   document.getElementById('shared-banner-title').textContent = project.title;
   sharedBanner.classList.remove('hidden');
-  startPlay();
+
+  // On mobile phones, show retro "TAP TO PLAY" card so iOS Safari unlocks 8-bit Web Audio on first tap
+  const needsTapUnlock = isMobileViewport() && (!audio.ctx || audio.ctx.state !== 'running');
+  startPlay({ pauseForTapStart: needsTapUnlock });
 }
 
 function exitSharedPreview({ silent = false } = {}) {
@@ -401,11 +517,16 @@ function exitSharedPreview({ silent = false } = {}) {
   clearShareHashFromUrl();
 
   isPlaying = false;
+  waitingForTapStart = false;
+  releaseWakeLock();
+  appShell.classList.remove('handheld-playing');
+
   engine.stop();
   engine.spriteRenderer = spriteRenderer;
   engine.clearGhostTrail();
   releaseAllInputs();
 
+  tapStartOverlay.classList.add('hidden');
   playOverlay.classList.add('hidden');
   pickupToast.classList.add('hidden');
   levelSidebar.classList.remove('collapsed');
@@ -439,7 +560,8 @@ async function checkSharedHashOnUrl() {
 }
 
 function syncTouchPadVisibility() {
-  touchControls.classList.toggle('hidden', !(isPlaying && touchPadEnabled));
+  const showPad = isPlaying && (touchPadEnabled || isMobileViewport());
+  touchControls.classList.toggle('hidden', !showPad);
   const edBtn = document.getElementById('btn-toggle-touch');
   const plBtn = document.getElementById('btn-play-touch-toggle');
   if (edBtn) {
@@ -1104,54 +1226,21 @@ function bindControls() {
     showStatusToast('Downloaded .json backup!');
   });
 
-  // Shared Sandbox Banner actions (explicit user opt-in to save)
-  document.getElementById('btn-shared-save-copy').addEventListener('click', () => {
-    if (!sharedPreviewProject) return;
-    const res = store.addSharedProject(sharedPreviewProject);
-    if (!res.ok) {
-      showStatusToast(res.error);
-      return;
-    }
-    const savedTitle = res.slot.project.title;
-    exitSharedPreview({ silent: true });
-    showStatusToast(`Saved "${savedTitle}" to My Games!`);
-  });
+  // Shared Sandbox Banner & Mobile Handheld Bar actions
+  document.getElementById('btn-shared-save-copy').addEventListener('click', saveSharedCopyToLibrary);
+  document.getElementById('btn-shared-exit').addEventListener('click', () => exitSharedPreview());
 
-  document.getElementById('btn-shared-exit').addEventListener('click', () => {
-    exitSharedPreview();
-  });
+  document.getElementById('btn-handheld-save').addEventListener('click', saveSharedCopyToLibrary);
+  document.getElementById('btn-handheld-restart').addEventListener('click', () => startPlay());
+  document.getElementById('btn-handheld-exit').addEventListener('click', () => stopPlay());
 
-  // On-Screen Touch Gamepad buttons (pointer-captured & contextmenu-safe)
-  touchControls.addEventListener('contextmenu', (e) => e.preventDefault());
-  document.querySelectorAll('.touch-btn').forEach((btn) => {
-    const action = btn.dataset.key;
-    const press = (e) => {
-      e.preventDefault();
-      audio.ensureContext();
-      try {
-        btn.setPointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
-      activeTouchPointers.set(e.pointerId, { btn, action });
-      btn.classList.add('pressed');
-      engine.setKey(action, true);
-    };
-    const release = (e) => {
-      const entry = activeTouchPointers.get(e.pointerId);
-      if (!entry) return;
-      e.preventDefault();
-      activeTouchPointers.delete(e.pointerId);
-      entry.btn.classList.remove('pressed');
-      // Only release action if no other finger is holding the same action
-      const stillHeld = [...activeTouchPointers.values()].some((v) => v.action === entry.action);
-      if (!stillHeld) {
-        engine.setKey(entry.action, false);
-      }
-    };
-    btn.addEventListener('pointerdown', press);
-    btn.addEventListener('pointerup', release);
-    btn.addEventListener('pointercancel', release);
+  document.getElementById('btn-tap-start').addEventListener('click', () => {
+    audio.ensureContext();
+    waitingForTapStart = false;
+    tapStartOverlay.classList.add('hidden');
+    acquireWakeLock();
+    triggerHaptic(12);
+    resizeMainCanvas();
   });
 }
 
@@ -1318,12 +1407,17 @@ function tick(now) {
     const viewH = stageContainer.clientHeight || 450;
 
     if (isPlaying) {
-      accumulator += frameDt;
-      while (accumulator >= FIXED_DT) {
-        engine.update(FIXED_DT);
-        accumulator -= FIXED_DT;
+      if (!waitingForTapStart) {
+        accumulator += frameDt;
+        while (accumulator >= FIXED_DT) {
+          engine.update(FIXED_DT);
+          accumulator -= FIXED_DT;
+        }
+        engine.render(mainCtx, viewW, viewH, frameDt);
+      } else {
+        accumulator = 0;
+        engine.render(mainCtx, viewW, viewH, 0);
       }
-      engine.render(mainCtx, viewW, viewH, frameDt);
     } else {
       accumulator = 0;
       levelEditor.render(mainCtx, viewW, viewH, engine.getGhostTrail(), elapsedSec);

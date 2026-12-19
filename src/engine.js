@@ -72,11 +72,13 @@ export function drawWorldBackground(ctx, themeId, camX, viewW, viewH, time = 0) 
 }
 
 export class PlatformerEngine {
-  constructor({ spriteRenderer, audio, onWin, onPickup }) {
+  constructor({ spriteRenderer, audio, onWin, onPickup, onAbilityChange, onHaptic }) {
     this.spriteRenderer = spriteRenderer;
     this.audio = audio;
     this.onWin = onWin || (() => {});
     this.onPickup = onPickup || (() => {});
+    this.onAbilityChange = onAbilityChange || (() => {});
+    this.onHaptic = onHaptic || (() => {});
 
     this.running = false;
     this.won = false;
@@ -214,6 +216,7 @@ export class PlatformerEngine {
 
     this.camX = Math.max(0, this.player.x - 160);
     this.camY = 0;
+    this.onAbilityChange(this.player.abilities, false);
   }
 
   stop() {
@@ -785,21 +788,27 @@ export class PlatformerEngine {
           this.grid[r][c] = TILES.EMPTY;
           pl.abilities.blaster = true;
           this.sfx('powerup');
+          this.onHaptic([14, 28, 18]);
           this.spawnParticles(cx, cy, '#73c8ff', 16, 110, 80, 3);
-          this.onPickup('ARM CANNON ACQUIRED!', 'Press X or J (or FIRE) to blast enemies & cracked blocks');
+          this.onAbilityChange(pl.abilities, true);
+          this.onPickup('ARM CANNON ACQUIRED!', 'Tap FIRE (or X / J) to blast enemies & cracked blocks');
         } else if (t === TILES.POWER_DOUBLEJUMP) {
           this.grid[r][c] = TILES.EMPTY;
           pl.abilities.doubleJump = true;
           pl.airJumpsLeft = 1;
           this.sfx('powerup');
+          this.onHaptic([14, 28, 18]);
           this.spawnParticles(cx, cy, '#7be05a', 16, 110, 80, 3);
-          this.onPickup('SPACE JUMP BOOTS!', 'Press Jump again in mid-air for a Double Jump');
+          this.onAbilityChange(pl.abilities, true);
+          this.onPickup('SPACE JUMP BOOTS!', 'Tap Jump again in mid-air for a Double Jump');
         } else if (t === TILES.POWER_DASH) {
           this.grid[r][c] = TILES.EMPTY;
           pl.abilities.airDash = true;
           this.sfx('powerup');
+          this.onHaptic([14, 28, 18]);
           this.spawnParticles(cx, cy, '#ff8c42', 16, 110, 80, 3);
-          this.onPickup('SPEED DASH CORE!', 'Press Shift or K (or DASH) to burst across gaps');
+          this.onAbilityChange(pl.abilities, true);
+          this.onPickup('SPEED DASH CORE!', 'Tap DASH (or Shift / K) to burst across gaps');
         } else if (t === TILES.SPRING && pl.vy >= -20) {
           pl.vy = -this.project.physics.jumpPower * 1.48;
           pl.onGround = false;
@@ -1084,10 +1093,14 @@ export class PlatformerEngine {
   render(ctx, viewW, viewH, frameDt = 1 / 60) {
     if (!this.player) return;
 
-    // Fit level vertically cleanly with crisp retro zoom
+    // Fit level cleanly with generous horizontal visibility on narrow mobile portrait screens
     const worldH = this.rows * TILE_SIZE;
     const worldW = this.cols * TILE_SIZE;
-    const rawScale = Math.max(2, Math.min(3.5, viewH / worldH));
+    const minScale = viewW < 520 ? 1.5 : 2;
+    let rawScale = Math.max(minScale, Math.min(3.5, viewH / worldH));
+    if (viewW < 520) {
+      rawScale = Math.max(1.5, Math.min(rawScale, viewW / (14 * TILE_SIZE)));
+    }
     const scale = Math.round(rawScale * 2) / 2; // snap to 0.5x steps to minimize pixel shimmer
     const visW = viewW / scale;
     const visH = viewH / scale;
@@ -1221,7 +1234,7 @@ export class PlatformerEngine {
     ctx.restore();
 
     // Draw crisp NES/SNES HUD overlay
-    this.renderHud(ctx, viewW);
+    this.renderHud(ctx, viewW, viewH);
   }
 
   spriteKeyForTile(t, key) {
@@ -1250,56 +1263,86 @@ export class PlatformerEngine {
     }
   }
 
-  renderHud(ctx, viewW) {
+  renderHud(ctx, viewW, viewH = 600) {
     const pl = this.player;
     ctx.save();
     ctx.imageSmoothingEnabled = false;
 
+    const compact = viewW < 520 || viewH < 430;
+    const pad = compact ? 8 : 12;
+    const pillH = compact ? 28 : 34;
+    const iconSize = compact ? 14 : 18;
+    const fontSize = compact ? 11 : 13;
+    const textY = pad + (compact ? 18 : 22);
+    const iconY = pad + Math.floor((pillH - iconSize) / 2);
+
     const coinStr = `${this.coins}/${this.totalCoins}`;
-    ctx.font = '700 13px "Silkscreen", monospace';
+    ctx.font = `700 ${fontSize}px "Silkscreen", monospace`;
     const coinTextW = ctx.measureText(coinStr).width;
-    const coinX = Math.max(118, 28 + pl.maxHp * 20);
-    const leftPillW = coinX + 22 + coinTextW + 14;
-
-    // Dynamic Left HUD pill: Hearts + Coins
-    ctx.fillStyle = 'rgba(15, 18, 26, 0.78)';
-    ctx.beginPath();
-    ctx.roundRect(12, 12, leftPillW, 34, 8);
-    ctx.fill();
-
-    // Hearts
     const heartSpr = this.spriteRenderer.getCanvas('heart');
-    for (let i = 0; i < pl.maxHp; i++) {
-      const hx = 20 + i * 20;
-      if (heartSpr) {
-        ctx.globalAlpha = i < pl.hp ? 1 : 0.22;
-        ctx.drawImage(heartSpr, hx, 20, 18, 18);
+    const coinSpr = this.spriteRenderer.getCanvas('coin');
+
+    const useNumericHp = compact && pl.maxHp > 4;
+    let coinX;
+    let leftPillW;
+
+    if (useNumericHp) {
+      const hpStr = `${pl.hp}/${pl.maxHp}`;
+      const hpTextW = ctx.measureText(hpStr).width;
+      coinX = pad + 8 + iconSize + 4 + hpTextW + 10;
+      leftPillW = coinX - pad + iconSize + 4 + coinTextW + 10;
+
+      ctx.fillStyle = 'rgba(15, 18, 26, 0.8)';
+      ctx.beginPath();
+      ctx.roundRect(pad, pad, leftPillW, pillH, 7);
+      ctx.fill();
+
+      if (heartSpr) ctx.drawImage(heartSpr, pad + 8, iconY, iconSize, iconSize);
+      ctx.fillStyle = '#ff9a96';
+      ctx.fillText(hpStr, pad + 8 + iconSize + 4, textY);
+    } else {
+      const heartStep = compact ? 15 : 20;
+      coinX = Math.max(pad + (compact ? 74 : 106), pad + 14 + pl.maxHp * heartStep);
+      leftPillW = coinX - pad + iconSize + 4 + coinTextW + (compact ? 10 : 14);
+
+      ctx.fillStyle = 'rgba(15, 18, 26, 0.8)';
+      ctx.beginPath();
+      ctx.roundRect(pad, pad, leftPillW, pillH, 7);
+      ctx.fill();
+
+      for (let i = 0; i < pl.maxHp; i++) {
+        const hx = pad + 8 + i * heartStep;
+        if (heartSpr) {
+          ctx.globalAlpha = i < pl.hp ? 1 : 0.22;
+          ctx.drawImage(heartSpr, hx, iconY, iconSize, iconSize);
+        }
       }
+      ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
 
     // Coin count
-    const coinSpr = this.spriteRenderer.getCanvas('coin');
-    if (coinSpr) ctx.drawImage(coinSpr, coinX, 20, 18, 18);
+    if (coinSpr) ctx.drawImage(coinSpr, coinX, iconY, iconSize, iconSize);
     ctx.fillStyle = '#ffd23f';
-    ctx.fillText(coinStr, coinX + 22, 34);
+    ctx.fillText(coinStr, coinX + iconSize + 4, textY);
 
-    // Right HUD pill: Active Abilities + Timer
+    // Right HUD pill: Active Abilities (full width) + Timer
     const badges = [];
-    if (pl.abilities.blaster) badges.push('BLASTER');
-    if (pl.abilities.doubleJump) badges.push('2xJUMP');
-    if (pl.abilities.airDash) badges.push('DASH');
+    if (!compact) {
+      if (pl.abilities.blaster) badges.push('BLASTER');
+      if (pl.abilities.doubleJump) badges.push('2xJUMP');
+      if (pl.abilities.airDash) badges.push('DASH');
+    }
 
     const timeStr = `${this.elapsed.toFixed(1)}s`;
     const hudText = badges.length ? `${badges.join(' · ')}   ${timeStr}` : timeStr;
-    ctx.font = '700 12px "Silkscreen", monospace';
-    const tw = ctx.measureText(hudText).width + 24;
-    ctx.fillStyle = 'rgba(15, 18, 26, 0.78)';
+    ctx.font = `700 ${compact ? 11 : 12}px "Silkscreen", monospace`;
+    const tw = ctx.measureText(hudText).width + (compact ? 18 : 24);
+    ctx.fillStyle = 'rgba(15, 18, 26, 0.8)';
     ctx.beginPath();
-    ctx.roundRect(viewW - tw - 12, 12, tw, 34, 8);
+    ctx.roundRect(viewW - tw - pad, pad, tw, pillH, 7);
     ctx.fill();
     ctx.fillStyle = '#f2efe7';
-    ctx.fillText(hudText, viewW - tw, 33);
+    ctx.fillText(hudText, viewW - tw - pad + (compact ? 9 : 12), textY);
 
     ctx.restore();
   }

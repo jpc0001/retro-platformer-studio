@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none';" />
   <title>Retro Platformer Studio — NES/SNES 2D Game Maker</title>
   <meta name="description" content="A no-code retro pixel-art 2D platformer studio inspired by NES/SNES Mario and Metroid. Paint custom sprites, design scrolling levels, tune physics, and playtest instantly." />
@@ -208,9 +208,32 @@
             </div>
           </div>
 
+          <!-- Compact Mobile Handheld Header (shown during mobile phone playtest) -->
+          <div id="handheld-bar" class="handheld-bar hidden" aria-label="Handheld game bar">
+            <div class="handheld-bar-left">
+              <span id="handheld-shared-tag" class="shared-pill hidden">SHARED</span>
+              <span id="handheld-title" class="handheld-title">Crateria Kingdom</span>
+            </div>
+            <div class="handheld-bar-actions">
+              <button id="btn-handheld-save" class="handheld-pill-btn accent hidden">+ Save</button>
+              <button id="btn-handheld-restart" class="handheld-pill-btn" aria-label="Restart level" title="Restart">↻</button>
+              <button id="btn-handheld-exit" class="handheld-pill-btn" aria-label="Exit play mode" title="Exit">✕</button>
+            </div>
+          </div>
+
           <!-- Main Canvas Stage -->
           <div id="stage-container" class="stage-container">
             <canvas id="main-canvas" class="main-canvas"></canvas>
+
+            <!-- iOS / Mobile Audio Unlock Tap-to-Play Overlay (for shared links) -->
+            <div id="tap-start-overlay" class="play-overlay hidden" role="dialog" aria-label="Tap to start game">
+              <div class="overlay-card tap-start-card">
+                <div class="overlay-badge">SHARED CARTRIDGE READY</div>
+                <h2 id="tap-start-title" class="overlay-title">CRATERIA KINGDOM</h2>
+                <p class="overlay-stats">Read-only preview · Your saved games stay untouched</p>
+                <button id="btn-tap-start" class="play-btn">▶ TAP TO PLAY</button>
+              </div>
+            </div>
 
             <!-- Playtest Victory / Banner Overlay -->
             <div id="play-overlay" class="play-overlay hidden" role="status" aria-live="polite">
@@ -228,21 +251,37 @@
             <!-- Power-Up Pickup Toast -->
             <div id="pickup-toast" class="pickup-toast hidden" role="status" aria-live="polite">
               <span id="pickup-toast-title" class="pickup-title">ARM CANNON ACQUIRED!</span>
-              <span id="pickup-toast-desc" class="pickup-desc">Press X or J to blast enemies &amp; cracked blocks</span>
+              <span id="pickup-toast-desc" class="pickup-desc">Tap FIRE (or X / J) to blast enemies &amp; cracked blocks</span>
+            </div>
+          </div>
+
+          <!-- Handheld Touch Controller (floats on Landscape/Chromebook, docks as Game Boy Deck in Portrait!) -->
+          <div id="touch-controls" class="touch-controls hidden" aria-label="Handheld game controls">
+            <div class="deck-branding" aria-hidden="true">
+              <span class="deck-speaker"><span></span><span></span><span></span><span></span></span>
+              <span class="deck-label">RETRO HANDHELD</span>
+              <span class="deck-speaker"><span></span><span></span><span></span><span></span></span>
             </div>
 
-            <!-- Optional On-Screen Chromebook Touchscreen Gamepad -->
-            <div id="touch-controls" class="touch-controls hidden" aria-label="On-screen game controls">
-              <div class="touch-dpad">
-                <button class="touch-btn dpad-up" data-key="up" aria-label="Climb Up">▲</button>
-                <button class="touch-btn dpad-left" data-key="left" aria-label="Move Left">◀</button>
-                <button class="touch-btn dpad-down" data-key="down" aria-label="Climb Down or Drop">▼</button>
-                <button class="touch-btn dpad-right" data-key="right" aria-label="Move Right">▶</button>
+            <div class="touch-pad-row">
+              <!-- Continuous Sliding Cross D-Pad -->
+              <div id="touch-dpad-pad" class="sliding-dpad" role="group" aria-label="Directional Pad">
+                <div class="dpad-cross-arm dpad-v"></div>
+                <div class="dpad-cross-arm dpad-h"></div>
+                <div class="dpad-pivot"></div>
+                <span class="dpad-dir dpad-dir-up" data-dpad="up" aria-hidden="true">▲</span>
+                <span class="dpad-dir dpad-dir-left" data-dpad="left" aria-hidden="true">◀</span>
+                <span class="dpad-dir dpad-dir-down" data-dpad="down" aria-hidden="true">▼</span>
+                <span class="dpad-dir dpad-dir-right" data-dpad="right" aria-hidden="true">▶</span>
               </div>
+
+              <!-- Ability-Aware Action Cluster -->
               <div class="touch-actions">
-                <button class="touch-btn action-b" data-key="shoot" aria-label="Blaster">FIRE</button>
-                <button class="touch-btn action-x" data-key="dash" aria-label="Dash">DASH</button>
-                <button class="touch-btn action-a" data-key="jump" aria-label="Jump">JUMP</button>
+                <div class="touch-actions-secondary">
+                  <button class="touch-btn action-b ability-hidden" data-action="shoot" aria-label="Fire Arm Cannon">FIRE</button>
+                  <button class="touch-btn action-x ability-hidden" data-action="dash" aria-label="Air Dash">DASH</button>
+                </div>
+                <button class="touch-btn action-a" data-action="jump" aria-label="Jump">JUMP</button>
               </div>
             </div>
           </div>
