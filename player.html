@@ -3,15 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firestore.googleapis.com; object-src 'none'; base-uri 'none';" />
-  <title>Retro Arcade Player</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://www.google.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firestore.googleapis.com; object-src 'none'; base-uri 'none';" />
+  <title>Retro Arcade Player — Play Web-Built Platformer Levels</title>
+  <meta name="description" content="Standalone Retro Arcade Player for Retro Platformer Studio. Pick any published or built-in level, hit Random Level, and play on Chromebook, desktop, mobile, or Android." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f232e'/%3E%3Crect x='2' y='2' width='12' height='8' rx='1' fill='%23268b8c'/%3E%3Crect x='4' y='4' width='8' height='4' fill='%23ffd23f'/%3E%3Ccircle cx='5' cy='13' r='1.5' fill='%23e84138'/%3E%3Ccircle cx='11' cy='13' r='1.5' fill='%232ca36c'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="player.css" />
 </head>
 <body class="arcade-player-body">
   <div id="player-app" class="player-shell">
-    <!-- ===================== ARCADE LOBBY VIEW ===================== -->
-    <section id="lobby-view" class="lobby-view" aria-label="Retro Arcade Lobby">
+    <!-- ===================== STANDALONE ARCADE LOBBY VIEW ===================== -->
+    <section id="lobby-view" class="lobby-view" aria-label="Retro Arcade Level Selector">
       <header class="lobby-header">
         <div class="lobby-brand">
           <span class="brand-cartridge" aria-hidden="true">
@@ -20,33 +25,76 @@
             <span class="cart-dot teal"></span>
           </span>
           <div>
-            <h1 class="lobby-title">RETRO ARCADE</h1>
-            <p class="lobby-subtitle">Play web-built levels &amp; live key-value worlds</p>
+            <h1 class="lobby-title">RETRO ARCADE PLAYER</h1>
+            <p class="lobby-subtitle">Standalone level player · Choose a course or roll a random level</p>
           </div>
         </div>
 
-        <div class="lobby-code-form">
-          <input
-            id="player-code-input"
-            class="kv-input arcade-code-input"
-            type="text"
-            maxlength="24"
-            placeholder="LEVEL CODE (E.G. MARIO-7K3P)"
-            aria-label="Enter Level Code"
-          />
-          <button id="btn-player-load-code" class="action-btn accent-teal" type="button">▶ Play Code</button>
+        <div class="lobby-header-actions">
+          <button id="btn-random-level" class="play-btn random-btn" type="button" title="Jump straight into a random level">
+            <span aria-hidden="true">🎲</span>
+            <span>RANDOM LEVEL</span>
+          </button>
+
+          <div class="lobby-code-form">
+            <input
+              id="player-code-input"
+              class="kv-input arcade-code-input"
+              type="text"
+              maxlength="24"
+              placeholder="LEVEL CODE (E.G. MARIO-7K3P)"
+              aria-label="Enter Level Code"
+            />
+            <button id="btn-player-load-code" class="action-btn accent-teal" type="button">▶ Play Code</button>
+          </div>
+
+          <a id="link-open-studio" href="./" class="action-btn studio-link-btn" title="Open the Level & Pixel Art Studio">
+            <span aria-hidden="true">✎</span>
+            <span>Level Studio</span>
+          </a>
         </div>
       </header>
 
-      <div class="lobby-tabs" role="tablist" aria-label="Level Library">
-        <button class="lobby-tab-btn active" role="tab" aria-selected="true" data-lobby-tab="cloud">★ Cloud Arcade</button>
-        <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="saved">⬇ Saved Offline</button>
-        <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="builtin">🎮 Built-in Worlds</button>
-        <button id="btn-lobby-refresh" class="small-btn lobby-refresh-btn" type="button" title="Refresh cloud levels">↻ Refresh</button>
+      <!-- Level Selector Controls Bar -->
+      <div class="selector-toolbar" aria-label="Level Selector and Filters">
+        <div class="lobby-tabs" role="tablist" aria-label="Level Library">
+          <button class="lobby-tab-btn active" role="tab" aria-selected="true" data-lobby-tab="all">★ All Levels</button>
+          <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="cloud">☁ Cloud Arcade</button>
+          <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="builtin">🎮 Built-in Worlds</button>
+          <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="saved">⬇ Saved Offline</button>
+        </div>
+
+        <div class="selector-filters">
+          <div class="selector-quick-jump">
+            <select id="level-selector-dropdown" class="console-select level-select-dropdown" aria-label="Quick level selector">
+              <option value="">Loading levels...</option>
+            </select>
+            <button id="btn-play-selected" class="action-btn accent-teal" type="button">▶ Play</button>
+          </div>
+
+          <input
+            id="level-search-input"
+            class="kv-input level-search-input"
+            type="search"
+            maxlength="40"
+            placeholder="Search levels, codes, creators..."
+            aria-label="Search levels"
+          />
+
+          <select id="theme-filter-select" class="console-select" aria-label="Filter by world theme">
+            <option value="all">All Themes</option>
+            <option value="overworld">Overworld</option>
+            <option value="crateria">Crateria</option>
+            <option value="cavern">Cavern</option>
+            <option value="castle">Volcano</option>
+          </select>
+
+          <button id="btn-lobby-refresh" class="small-btn lobby-refresh-btn" type="button" title="Refresh published levels">↻ Refresh</button>
+        </div>
       </div>
 
       <div class="lobby-scroll">
-        <p id="lobby-status" class="mono-readout storage-readout lobby-status">Loading Cloud Arcade levels...</p>
+        <p id="lobby-status" class="mono-readout storage-readout lobby-status">Loading levels...</p>
         <div id="lobby-grid" class="lobby-grid" aria-label="Playable levels"></div>
       </div>
     </section>
@@ -59,10 +107,16 @@
           <span id="playing-level-code" class="player-hud-code hidden">CODE</span>
           <span id="playing-kv-badge" class="player-hud-kv hidden">LIVE KV</span>
         </div>
+
         <div class="player-hud-actions">
-          <button id="btn-player-restart" class="handheld-btn" type="button" title="Restart">↻ Restart</button>
+          <select id="hud-level-select" class="console-select hud-level-select" aria-label="Switch level">
+            <option value="">Switch level...</option>
+          </select>
+          <button id="btn-hud-random" class="handheld-btn accent-random" type="button" title="Load a random level">🎲 Random</button>
+          <button id="btn-player-restart" class="handheld-btn" type="button" title="Restart level (R)">↻ Restart</button>
+          <button id="btn-player-touch" class="handheld-btn" type="button" aria-pressed="false" title="Toggle on-screen touch pad">Touch Pad</button>
           <button id="btn-player-mute" class="handheld-btn" type="button" title="Toggle Sound">♪ Sound</button>
-          <button id="btn-player-back" class="handheld-btn danger" type="button" title="Back to Arcade">✕ Lobby</button>
+          <button id="btn-player-back" class="handheld-btn danger" type="button" title="Back to Level Selector (Esc)">☰ Levels</button>
         </div>
       </div>
 
@@ -80,8 +134,9 @@
             <h2 id="player-win-title" class="overlay-title">VICTORY</h2>
             <p id="player-win-stats" class="overlay-stats">Coins: 0/0 · Time: 0.0s</p>
             <div class="overlay-actions">
-              <button id="btn-win-replay" class="play-btn" type="button">↻ Play Again</button>
-              <button id="btn-win-lobby" class="action-btn" type="button">★ Arcade Lobby</button>
+              <button id="btn-win-replay" class="play-btn small" type="button">↻ Play Again</button>
+              <button id="btn-win-random" class="action-btn accent-amber" type="button">🎲 Random Level</button>
+              <button id="btn-win-lobby" class="action-btn" type="button">☰ Level Select</button>
             </div>
           </div>
         </div>
@@ -111,6 +166,17 @@
             </button>
           </div>
         </div>
+      </div>
+
+      <!-- Desktop Keyboard Hint Bar (hidden automatically on touch/mobile/APK) -->
+      <div id="player-kb-bar" class="player-kb-bar" aria-label="Keyboard controls">
+        <span class="control-pill"><kbd>←</kbd><kbd>→</kbd> Move</span>
+        <span class="control-pill"><kbd>↑</kbd><kbd>↓</kbd> Climb/Swoop</span>
+        <span class="control-pill"><kbd>Space</kbd>/<kbd>Z</kbd> Jump/Glide</span>
+        <span class="control-pill"><kbd>X</kbd>/<kbd>J</kbd> Blast</span>
+        <span class="control-pill"><kbd>C</kbd>/<kbd>Shift</kbd> Spin/Dash</span>
+        <span class="control-pill"><kbd>R</kbd> Restart</span>
+        <span class="control-pill"><kbd>Esc</kbd> Levels</span>
       </div>
     </section>
 

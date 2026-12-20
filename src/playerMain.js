@@ -7,6 +7,7 @@ import { TouchGamepad, triggerHaptic } from './touchControls.js';
 import { decodeSharedHash } from './shareCodec.js';
 import { applyLevelKvOverrides, normalizeLevelCode } from './levelKv.js';
 import { formatClearTime, recordVerifiedClear } from './clearCheck.js';
+import { filterPlayableLevels, pickRandomLevel } from './playerCatalog.js';
 import {
   fetchPlayableCloudLevel,
   listLevelKvPairs,
@@ -23,25 +24,51 @@ const BUILTIN_TEMPLATES = [
   { id: 'cavern', label: 'Metroid Cavern (Blaster)' },
 ];
 
+function isAndroidApk() {
+  return Boolean(window.AndroidBridge && typeof window.AndroidBridge.getPlatform === 'function');
+}
+
+function isTouchDevice() {
+  if (isAndroidApk()) return true;
+  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return coarse || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
+}
+
 const audio = new RetroAudio();
 let isMuted = false;
-let activeLobbyTab = 'cloud';
+let touchPadEnabled = isTouchDevice();
+let activeLobbyTab = 'all';
+let activeThemeFilter = 'all';
+let activeSearchQuery = '';
 let isPlaying = false;
 let activePlayMeta = null;
 let activeSpriteRenderer = new SpriteRenderer(createNewProject('marathon').sprites);
 let toastTimer = null;
 let pickupTimer = null;
 
+// Unified level catalog state
+let cloudCatalog = [];
+let cloudFetchError = false;
+let catalogLoaded = false;
+
 const lobbyView = document.getElementById('lobby-view');
 const playView = document.getElementById('play-view');
 const lobbyGrid = document.getElementById('lobby-grid');
 const lobbyStatus = document.getElementById('lobby-status');
+const selectorDropdown = document.getElementById('level-selector-dropdown');
+const hudLevelSelect = document.getElementById('hud-level-select');
 const stageEl = document.getElementById('player-stage');
 const canvas = document.getElementById('player-canvas');
 const ctx = canvas.getContext('2d');
 const pickupToast = document.getElementById('player-pickup-toast');
 const winOverlay = document.getElementById('player-win-overlay');
 const touchControlsEl = document.getElementById('player-touch-controls');
+
+// Keep standalone Android APK focused strictly on playback (hide web studio link inside APK)
+if (isAndroidApk()) {
+  const studioLink = document.getElementById('link-open-studio');
+  if (studioLink) studioLink.classList.add('hidden');
+}
 
 function nativeHaptic(pattern) {
   try {
@@ -73,6 +100,15 @@ function showPickup(title, desc) {
   pickupTimer = setTimeout(() => pickupToast.classList.add('hidden'), 3000);
 }
 
+function syncTouchControlsVisibility() {
+  touchControlsEl.classList.toggle('hidden', !touchPadEnabled);
+  const btn = document.getElementById('btn-player-touch');
+  if (btn) {
+    btn.classList.toggle('active', touchPadEnabled);
+    btn.setAttribute('aria-pressed', String(touchPadEnabled));
+  }
+}
+
 // Offline Cache helpers
 function readOfflineCache() {
   try {
@@ -94,6 +130,7 @@ function saveToOfflineCache(entry) {
       roomCount: entry.roomCount,
       ownerName: entry.ownerName,
       payload: entry.payload,
+      clearTimeMs: Number(entry.clearTimeMs) || 0,
       kvEntries: (entry.kvEntries || []).slice(0, 16),
       savedAt: Date.now(),
     });
@@ -101,6 +138,64 @@ function saveToOfflineCache(entry) {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+function buildBuiltinCatalog() {
+  return BUILTIN_TEMPLATES.map((tpl) => {
+    const proj = createNewProject(tpl.id);
+    return {
+      key: `builtin:${tpl.id}`,
+      source: 'builtin',
+      templateId: tpl.id,
+      code: 'BUILT-IN',
+      title: proj.title,
+      ownerName: 'Retro Studio',
+      theme: proj.theme,
+      roomCount: proj.rooms.length,
+      clearTimeMs: 0,
+      project: proj,
+      kvSummary: [],
+    };
+  });
+}
+
+function buildSavedCatalog() {
+  return readOfflineCache().map((item) => ({
+    key: `saved:${item.code}`,
+    source: 'saved',
+    code: item.code,
+    title: item.title,
+    ownerName: item.ownerName || 'Creator',
+    theme: item.theme || 'overworld',
+    roomCount: Number(item.roomCount) || 1,
+    clearTimeMs: Number(item.clearTimeMs) || 0,
+    payload: item.payload,
+    kvEntries: item.kvEntries || [],
+    kvSummary: (item.kvEntries || []).map((p) => `${p.key}: ${p.value}`),
+  }));
+}
+
+function getAllCatalogItems() {
+  const builtins = buildBuiltinCatalog();
+  const saved = buildSavedCatalog();
+  const cloudCodes = new Set(cloudCatalog.map((c) => c.code));
+  const uniqueSaved = saved.filter((s) => !cloudCodes.has(s.code));
+  return [...cloudCatalog, ...builtins, ...uniqueSaved];
+}
+
+function getFilteredCatalogItems() {
+  if (activeLobbyTab === 'saved') {
+    return filterPlayableLevels(buildSavedCatalog(), {
+      tab: 'saved',
+      theme: activeThemeFilter,
+      query: activeSearchQuery,
+    });
+  }
+  return filterPlayableLevels(getAllCatalogItems(), {
+    tab: activeLobbyTab,
+    theme: activeThemeFilter,
+    query: activeSearchQuery,
+  });
 }
 
 function renderThumbnail(thumbCanvas, project) {
@@ -111,7 +206,6 @@ function renderThumbnail(thumbCanvas, project) {
   const tctx = thumbCanvas.getContext('2d');
   tctx.imageSmoothingEnabled = false;
 
-  // Sky tint based on theme
   const skyMap = {
     overworld: '#4b9ae6',
     crateria: '#1c3b52',
@@ -218,9 +312,9 @@ if (typeof ResizeObserver !== 'undefined') {
 }
 window.addEventListener('resize', resizeCanvas);
 
-function launchProject(project, { code = '', appliedOverrides = [] } = {}) {
+function launchProject(project, { key = '', code = '', appliedOverrides = [] } = {}) {
   audio.ensureContext();
-  activePlayMeta = { project, code, appliedOverrides, title: project.title };
+  activePlayMeta = { project, key, code, appliedOverrides, title: project.title };
   activeSpriteRenderer = new SpriteRenderer(project.sprites);
   engine.spriteRenderer = activeSpriteRenderer;
 
@@ -233,11 +327,16 @@ function launchProject(project, { code = '', appliedOverrides = [] } = {}) {
   kvPill.textContent = appliedOverrides.length ? `KV: ${appliedOverrides.join(' · ')}` : '';
   kvPill.classList.toggle('hidden', appliedOverrides.length === 0);
 
+  if (hudLevelSelect && key) {
+    hudLevelSelect.value = key;
+  }
+
   winOverlay.classList.add('hidden');
   pickupToast.classList.add('hidden');
   lobbyView.classList.add('hidden');
   playView.classList.remove('hidden');
 
+  syncTouchControlsVisibility();
   isPlaying = true;
   touchGamepad.releaseAll();
   engine.clearInputs();
@@ -266,7 +365,45 @@ window.handleAndroidBackPress = () => {
   return false;
 };
 
-async function playCloudCode(rawCode) {
+async function playCatalogItem(item) {
+  if (!item) return;
+  if (item.source === 'builtin') {
+    const fresh = createNewProject(item.templateId);
+    launchProject(fresh, { key: item.key, code: 'BUILT-IN' });
+    return;
+  }
+  if (item.source === 'cloud') {
+    await playCloudCode(item.code, item.key);
+    return;
+  }
+  if (item.source === 'saved') {
+    try {
+      const decoded = await decodeSharedHash(item.payload);
+      const patched = applyLevelKvOverrides(decoded, item.kvEntries || []);
+      launchProject(patched.project, {
+        key: item.key,
+        code: item.code,
+        appliedOverrides: patched.appliedOverrides,
+      });
+    } catch (err) {
+      showToast(err?.message || `Could not open cached level ${item.code}`);
+    }
+  }
+}
+
+async function playRandomFromCatalog() {
+  const filtered = getFilteredCatalogItems();
+  const pool = filtered.length > 0 ? filtered : getAllCatalogItems();
+  const picked = pickRandomLevel(pool, { excludeKey: activePlayMeta?.key || null });
+  if (!picked) {
+    showToast('No playable levels available yet.');
+    return;
+  }
+  showToast(`🎲 Random Level: "${picked.title}" (${picked.code})`);
+  await playCatalogItem(picked);
+}
+
+async function playCloudCode(rawCode, knownKey = '') {
   const code = normalizeLevelCode(rawCode);
   if (!code) {
     showToast('Enter a valid level code (e.g. MARIO-7K3P)');
@@ -282,20 +419,22 @@ async function playCloudCode(rawCode) {
       roomCount: loaded.record.roomCount,
       ownerName: loaded.record.ownerName,
       payload: loaded.record.payload,
+      clearTimeMs: loaded.record.clearTimeMs,
       kvEntries: loaded.kvEntries,
     });
     launchProject(loaded.project, {
+      key: knownKey || `cloud:${loaded.record.code}`,
       code: loaded.record.code,
       appliedOverrides: loaded.appliedOverrides,
     });
   } catch (err) {
-    // Fallback to offline cache if user has played this code before
     const cached = readOfflineCache().find((c) => c.code === code);
     if (cached) {
       const decoded = await decodeSharedHash(cached.payload);
       const patched = applyLevelKvOverrides(decoded, cached.kvEntries || []);
       showToast(`Offline mode: loaded cached ${code}`);
       launchProject(patched.project, {
+        key: `saved:${cached.code}`,
         code: cached.code,
         appliedOverrides: patched.appliedOverrides,
       });
@@ -305,9 +444,47 @@ async function playCloudCode(rawCode) {
   }
 }
 
-function buildLobbyCard({ title, code, subtitle, project, payload, kvEntriesPromise, onPlay }) {
+function populateLevelSelectors(filteredItems) {
+  const allItems = getAllCatalogItems();
+
+  // Lobby quick-jump selector reflects current filtered view (falls back to all if filter empty)
+  const lobbyList = filteredItems.length > 0 ? filteredItems : allItems;
+  selectorDropdown.textContent = '';
+  if (lobbyList.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'No levels available';
+    selectorDropdown.appendChild(opt);
+  } else {
+    for (const item of lobbyList) {
+      const opt = document.createElement('option');
+      opt.value = item.key;
+      opt.textContent = `[${item.code}] ${item.title}`;
+      selectorDropdown.appendChild(opt);
+    }
+  }
+
+  // In-game HUD switcher always offers every playable level
+  hudLevelSelect.textContent = '';
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = 'Switch Level...';
+  hudLevelSelect.appendChild(placeholder);
+  for (const item of allItems) {
+    const opt = document.createElement('option');
+    opt.value = item.key;
+    opt.textContent = `[${item.code}] ${item.title}`;
+    if (activePlayMeta?.key === item.key) opt.selected = true;
+    hudLevelSelect.appendChild(opt);
+  }
+}
+
+function buildLobbyCard(item) {
   const card = document.createElement('article');
   card.className = 'game-card arcade-card';
+  card.dataset.levelKey = item.key;
+
+  const onPlay = () => playCatalogItem(item);
 
   const thumbWrap = document.createElement('div');
   thumbWrap.className = 'game-card-thumb-wrap';
@@ -315,19 +492,17 @@ function buildLobbyCard({ title, code, subtitle, project, payload, kvEntriesProm
   thumbCanvas.className = 'game-card-thumb';
   thumbWrap.appendChild(thumbCanvas);
 
-  if (code) {
-    const badge = document.createElement('span');
-    badge.className = 'game-card-badge arcade-code-badge';
-    badge.textContent = code;
-    thumbWrap.appendChild(badge);
-  }
+  const badge = document.createElement('span');
+  badge.className = 'game-card-badge arcade-code-badge';
+  badge.textContent = item.code;
+  thumbWrap.appendChild(badge);
   thumbWrap.addEventListener('click', onPlay);
   card.appendChild(thumbWrap);
 
-  if (project) {
-    renderThumbnail(thumbCanvas, project);
-  } else if (payload) {
-    decodeSharedHash(payload)
+  if (item.project) {
+    renderThumbnail(thumbCanvas, item.project);
+  } else if (item.payload) {
+    decodeSharedHash(item.payload)
       .then((res) => renderThumbnail(thumbCanvas, res.project))
       .catch(() => {});
   }
@@ -337,22 +512,25 @@ function buildLobbyCard({ title, code, subtitle, project, payload, kvEntriesProm
 
   const h3 = document.createElement('h3');
   h3.className = 'game-card-title';
-  h3.textContent = title;
+  h3.textContent = item.title;
   body.appendChild(h3);
 
+  const clearLabel = item.clearTimeMs ? ` · ✓ ${formatClearTime(item.clearTimeMs)}` : '';
+  const sourceLabel = item.source === 'saved' ? 'Saved offline · ' : '';
   const meta = document.createElement('div');
   meta.className = 'game-card-meta';
-  meta.textContent = subtitle;
+  meta.textContent = `${sourceLabel}By ${item.ownerName} · ${item.roomCount} room${item.roomCount === 1 ? '' : 's'} · ${item.theme}${clearLabel}`;
   body.appendChild(meta);
 
   const kvBar = document.createElement('div');
   kvBar.className = 'arcade-kv-tags';
   body.appendChild(kvBar);
 
-  if (kvEntriesPromise) {
-    Promise.resolve(kvEntriesPromise)
+  if (item.source === 'cloud') {
+    listLevelKvPairs(item.code, { ownerOnly: false })
       .then((pairs) => {
-        for (const p of (pairs || []).slice(0, 4)) {
+        item.kvSummary = pairs.map((p) => `${p.key}: ${p.value}`);
+        for (const p of pairs.slice(0, 4)) {
           const tag = document.createElement('span');
           tag.className = 'arcade-kv-tag';
           tag.textContent = `${p.key}: ${p.value}`;
@@ -360,6 +538,13 @@ function buildLobbyCard({ title, code, subtitle, project, payload, kvEntriesProm
         }
       })
       .catch(() => {});
+  } else if (Array.isArray(item.kvEntries)) {
+    for (const p of item.kvEntries.slice(0, 4)) {
+      const tag = document.createElement('span');
+      tag.className = 'arcade-kv-tag';
+      tag.textContent = `${p.key}: ${p.value}`;
+      kvBar.appendChild(tag);
+    }
   }
 
   const actions = document.createElement('div');
@@ -376,79 +561,52 @@ function buildLobbyCard({ title, code, subtitle, project, payload, kvEntriesProm
   return card;
 }
 
-async function renderLobby() {
+function renderCatalogView() {
+  const filtered = getFilteredCatalogItems();
+  populateLevelSelectors(filtered);
   lobbyGrid.textContent = '';
 
-  if (activeLobbyTab === 'cloud') {
-    lobbyStatus.textContent = 'Fetching published levels...';
-    try {
-      const levels = await listPublicLevels(40);
-      if (levels.length === 0) {
-        lobbyStatus.textContent = 'No public levels yet — publish one from the Web Studio, or try Built-in Worlds!';
-        return;
-      }
-      lobbyStatus.textContent = `${levels.length} Cloud Arcade level${levels.length === 1 ? '' : 's'} ready`;
-      for (const lvl of levels) {
-        const clearLabel = lvl.clearTimeMs ? ` · ✓ ${formatClearTime(lvl.clearTimeMs)}` : '';
-        lobbyGrid.appendChild(
-          buildLobbyCard({
-            title: lvl.title,
-            code: lvl.code,
-            subtitle: `By ${lvl.ownerName} · ${lvl.roomCount} room${lvl.roomCount === 1 ? '' : 's'} · ${lvl.theme}${clearLabel}`,
-            payload: lvl.payload,
-            kvEntriesPromise: listLevelKvPairs(lvl.code, { ownerOnly: false }),
-            onPlay: () => playCloudCode(lvl.code),
-          })
-        );
-      }
-    } catch {
-      lobbyStatus.textContent = 'Offline or unreachable — showing your Saved Offline levels or Built-in Worlds.';
+  if (filtered.length === 0) {
+    if (activeLobbyTab === 'cloud' && !cloudFetchError && cloudCatalog.length === 0) {
+      lobbyStatus.textContent = 'No Cloud Arcade levels published yet — publish one from the Level Studio, or switch to All Levels / Built-in Worlds!';
+    } else if (activeLobbyTab === 'saved') {
+      lobbyStatus.textContent = 'Play any Cloud Arcade level once and it will be cached here for offline play!';
+    } else {
+      lobbyStatus.textContent = 'No levels match your search or theme filter.';
     }
     return;
   }
 
-  if (activeLobbyTab === 'saved') {
-    const cached = readOfflineCache();
-    if (cached.length === 0) {
-      lobbyStatus.textContent = 'Play any Cloud Arcade level once and it will automatically be saved here for offline play!';
-      return;
-    }
-    lobbyStatus.textContent = `${cached.length} level${cached.length === 1 ? '' : 's'} cached for offline play`;
-    for (const item of cached) {
-      lobbyGrid.appendChild(
-        buildLobbyCard({
-          title: item.title,
-          code: item.code,
-          subtitle: `Saved offline · By ${item.ownerName} · ${item.roomCount} room${item.roomCount === 1 ? '' : 's'}`,
-          payload: item.payload,
-          kvEntriesPromise: item.kvEntries || [],
-          onPlay: async () => {
-            const decoded = await decodeSharedHash(item.payload);
-            const patched = applyLevelKvOverrides(decoded, item.kvEntries || []);
-            launchProject(patched.project, {
-              code: item.code,
-              appliedOverrides: patched.appliedOverrides,
-            });
-          },
-        })
-      );
-    }
-    return;
+  const cloudNote = cloudFetchError ? ' (offline — showing built-in & cached levels)' : '';
+  lobbyStatus.textContent = `${filtered.length} playable level${filtered.length === 1 ? '' : 's'} ready${cloudNote}`;
+  for (const item of filtered) {
+    lobbyGrid.appendChild(buildLobbyCard(item));
   }
+}
 
-  // Built-in Worlds (always works 100% offline!)
-  lobbyStatus.textContent = `${BUILTIN_TEMPLATES.length} built-in retro worlds (works 100% offline)`;
-  for (const tpl of BUILTIN_TEMPLATES) {
-    const proj = createDefaultProject(tpl.id);
-    lobbyGrid.appendChild(
-      buildLobbyCard({
-        title: proj.title,
-        code: 'BUILT-IN',
-        subtitle: `${proj.rooms.length} room${proj.rooms.length === 1 ? '' : 's'} · ${proj.theme}`,
-        project: proj,
-        onPlay: () => launchProject(createDefaultProject(tpl.id), { code: 'BUILT-IN' }),
-      })
-    );
+async function refreshCloudCatalog() {
+  lobbyStatus.textContent = 'Loading Cloud Arcade & Built-in Worlds...';
+  cloudFetchError = false;
+  try {
+    const levels = await listPublicLevels(40);
+    cloudCatalog = levels.map((lvl) => ({
+      key: `cloud:${lvl.code}`,
+      source: 'cloud',
+      code: lvl.code,
+      title: lvl.title,
+      ownerName: lvl.ownerName,
+      theme: lvl.theme,
+      roomCount: lvl.roomCount,
+      clearTimeMs: lvl.clearTimeMs,
+      payload: lvl.payload,
+      kvSummary: [],
+    }));
+  } catch {
+    cloudFetchError = true;
+    cloudCatalog = [];
+  } finally {
+    catalogLoaded = true;
+    renderCatalogView();
   }
 }
 
@@ -498,8 +656,14 @@ function mapKey(code) {
   }
 }
 
+function isInputFocused() {
+  const el = document.activeElement;
+  if (!el) return false;
+  return el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA';
+}
+
 window.addEventListener('keydown', (e) => {
-  if (!isPlaying) return;
+  if (!isPlaying || isInputFocused()) return;
   if (e.code === 'Escape') {
     returnToLobby();
     return;
@@ -524,6 +688,12 @@ window.addEventListener('keyup', (e) => {
   }
 });
 
+window.addEventListener('blur', () => {
+  for (const s of Object.values(heldKeys)) s.clear();
+  engine.clearInputs();
+  touchGamepad.releaseAll();
+});
+
 // UI Wiring
 document.querySelectorAll('.lobby-tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -533,11 +703,43 @@ document.querySelectorAll('.lobby-tab-btn').forEach((btn) => {
       b.classList.toggle('active', act);
       b.setAttribute('aria-selected', String(act));
     });
-    renderLobby();
+    renderCatalogView();
   });
 });
 
-document.getElementById('btn-lobby-refresh').addEventListener('click', () => renderLobby());
+document.getElementById('level-search-input').addEventListener('input', (e) => {
+  activeSearchQuery = e.target.value;
+  renderCatalogView();
+});
+
+document.getElementById('theme-filter-select').addEventListener('change', (e) => {
+  activeThemeFilter = e.target.value;
+  renderCatalogView();
+});
+
+document.getElementById('btn-play-selected').addEventListener('click', () => {
+  const selectedKey = selectorDropdown.value;
+  const item = getAllCatalogItems().find((i) => i.key === selectedKey);
+  if (item) {
+    playCatalogItem(item);
+  } else {
+    showToast('Select a level first!');
+  }
+});
+
+hudLevelSelect.addEventListener('change', (e) => {
+  const key = e.target.value;
+  e.target.blur();
+  if (!key) return;
+  const item = getAllCatalogItems().find((i) => i.key === key);
+  if (item) playCatalogItem(item);
+});
+
+document.getElementById('btn-random-level').addEventListener('click', () => playRandomFromCatalog());
+document.getElementById('btn-hud-random').addEventListener('click', () => playRandomFromCatalog());
+document.getElementById('btn-win-random').addEventListener('click', () => playRandomFromCatalog());
+
+document.getElementById('btn-lobby-refresh').addEventListener('click', () => refreshCloudCatalog());
 
 const codeInput = document.getElementById('player-code-input');
 document.getElementById('btn-player-load-code').addEventListener('click', () => playCloudCode(codeInput.value));
@@ -547,6 +749,10 @@ codeInput.addEventListener('keydown', (e) => {
 
 document.getElementById('btn-player-restart').addEventListener('click', () => {
   if (activePlayMeta) launchProject(activePlayMeta.project, activePlayMeta);
+});
+document.getElementById('btn-player-touch').addEventListener('click', () => {
+  touchPadEnabled = !touchPadEnabled;
+  syncTouchControlsVisibility();
 });
 document.getElementById('btn-player-back').addEventListener('click', returnToLobby);
 document.getElementById('btn-win-replay').addEventListener('click', () => {
@@ -583,10 +789,33 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 
-// Startup: auto-play ?code= if provided, otherwise load lobby
-renderLobby();
-const urlCode = normalizeLevelCode(new URLSearchParams(window.location.search).get('code') || '');
-if (urlCode) {
-  playCloudCode(urlCode);
+// Startup: paint instant built-in catalog, fetch cloud catalog, and honor ?code= / ?random=1 / #play=
+async function boot() {
+  syncTouchControlsVisibility();
+  renderCatalogView();
+  await refreshCloudCatalog();
+
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#play=')) {
+    try {
+      const { project } = await decodeSharedHash(hash);
+      launchProject(project, { key: 'shared', code: 'SHARED' });
+      return;
+    } catch (err) {
+      showToast(err?.message || 'That shared game link was invalid.');
+    }
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const urlCode = normalizeLevelCode(params.get('code') || '');
+  if (urlCode) {
+    await playCloudCode(urlCode);
+    return;
+  }
+  if (params.get('random') === '1' && catalogLoaded) {
+    await playRandomFromCatalog();
+  }
 }
+
+boot();
 requestAnimationFrame(tick);

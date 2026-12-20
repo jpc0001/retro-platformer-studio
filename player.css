@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Retro Arcade Player — Landscape Handheld & Standalone Android APK Styles
+   Retro Arcade Player — Standalone Web, Mobile Handheld & Android APK Styles
    ========================================================================== */
 
 .arcade-player-body {
@@ -55,29 +55,65 @@
   color: var(--text-secondary);
 }
 
+.lobby-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 260px;
+}
+
+.random-btn {
+  height: 38px;
+  padding: 0 14px;
+  font-size: 12px;
+  background: linear-gradient(180deg, #f0b83b, #d48c17);
+  border-color: #ffd877;
+  color: #16181f;
+  text-shadow: none;
+  flex-shrink: 0;
+}
+
+.random-btn:hover {
+  filter: brightness(1.08);
+}
+
 .lobby-code-form {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 1;
-  max-width: 420px;
-  min-width: 240px;
+  max-width: 340px;
+  min-width: 210px;
+}
+
+.studio-link-btn {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.selector-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 16px 10px;
+  background: var(--bg-well);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
 }
 
 .lobby-tabs {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 16px;
-  background: var(--bg-well);
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
   overflow-x: auto;
 }
 
 .lobby-tab-btn {
-  height: 36px;
-  padding: 0 14px;
+  height: 34px;
+  padding: 0 13px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-panel);
@@ -93,6 +129,35 @@
   background: rgba(43, 155, 151, 0.22);
   border-color: var(--accent-teal);
   color: #a6f2ee;
+}
+
+.selector-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.selector-quick-jump {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 220px;
+  max-width: 360px;
+}
+
+.level-select-dropdown {
+  flex: 1;
+  min-width: 150px;
+  height: 36px;
+}
+
+.level-search-input {
+  flex: 1;
+  min-width: 170px;
+  max-width: 280px;
+  font-family: var(--font-ui);
 }
 
 .lobby-refresh-btn {
@@ -130,14 +195,14 @@
 }
 
 .player-hud-bar {
-  height: 40px;
+  min-height: 44px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 12px;
-  background: rgba(16, 19, 25, 0.92);
+  padding: 4px 12px;
+  background: rgba(16, 19, 25, 0.94);
   border-bottom: 1px solid var(--border-subtle);
   z-index: 15;
 }
@@ -167,6 +232,7 @@
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 700;
+  flex-shrink: 0;
 }
 
 .player-hud-kv {
@@ -177,12 +243,60 @@
   color: #8ee5e1;
   font-family: var(--font-mono);
   font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
 }
 
 .player-hud-actions {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.hud-level-select {
+  height: 30px;
+  max-width: 190px;
+  font-size: 12px;
+}
+
+.handheld-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.handheld-btn:hover {
+  background: var(--bg-raised-hover);
+}
+
+.handheld-btn.active {
+  background: rgba(43, 155, 151, 0.24);
+  border-color: var(--accent-teal);
+  color: #a6f2ee;
+}
+
+.handheld-btn.accent-random {
+  background: rgba(230, 168, 37, 0.22);
+  border-color: rgba(230, 168, 37, 0.6);
+  color: #ffe291;
+}
+
+.handheld-btn.danger {
+  background: rgba(222, 63, 58, 0.2);
+  border-color: rgba(222, 63, 58, 0.5);
+  color: #ffb2af;
 }
 
 .player-stage {
@@ -201,22 +315,37 @@
   touch-action: none;
 }
 
-/* Always show touch controls cleanly in player stage */
 .play-view .touch-controls {
   pointer-events: none;
 }
 
-@media (max-height: 500px) {
+.player-kb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 12px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+@media (max-height: 500px), (pointer: coarse) {
   .lobby-header {
     padding: 6px 12px;
   }
-  .lobby-subtitle {
+  .lobby-subtitle,
+  .player-kb-bar {
     display: none;
   }
-  .lobby-tabs {
+  .selector-toolbar {
     padding: 6px 12px;
   }
   .player-hud-bar {
-    height: 34px;
+    min-height: 36px;
+  }
+  .hud-level-select {
+    max-width: 135px;
   }
 }

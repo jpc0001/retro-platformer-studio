@@ -2427,6 +2427,18 @@ input[type="range"] {
 }
 
 /* ===================== Cloud Arcade & Level Key-Value Modal ===================== */
+.player-link-btn {
+  text-decoration: none;
+  border-color: rgba(43, 155, 151, 0.48);
+  background: linear-gradient(180deg, rgba(43, 155, 151, 0.22), rgba(43, 155, 151, 0.08));
+  color: #a6f2ee;
+}
+
+.player-link-btn:hover {
+  border-color: rgba(43, 155, 151, 0.78);
+  background: linear-gradient(180deg, rgba(43, 155, 151, 0.3), rgba(43, 155, 151, 0.14));
+}
+
 .arcade-btn {
   border-color: rgba(230, 168, 37, 0.45);
   background: linear-gradient(180deg, rgba(230, 168, 37, 0.2), rgba(230, 168, 37, 0.08));

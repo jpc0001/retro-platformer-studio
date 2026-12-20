@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firestore.googleapis.com; frame-src 'self' https://restful-mechanism-73x0l.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com https://www.google.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firestore.googleapis.com; frame-src 'self' https://restful-mechanism-73x0l.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'none';" />
   <title>Retro Platformer Studio — NES/SNES 2D Game Maker</title>
   <meta name="description" content="A no-code retro pixel-art 2D platformer studio inspired by NES/SNES Mario and Metroid. Paint custom sprites, design scrolling levels, tune physics, and playtest instantly." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f232e'/%3E%3Crect x='2' y='2' width='12' height='8' rx='1' fill='%23268b8c'/%3E%3Crect x='4' y='4' width='8' height='4' fill='%23ffd23f'/%3E%3Ccircle cx='5' cy='13' r='1.5' fill='%23e84138'/%3E%3Ccircle cx='11' cy='13' r='1.5' fill='%232ca36c'/%3E%3C/svg%3E" />
@@ -64,6 +64,11 @@
       </div>
 
       <div class="topbar-right">
+        <a id="btn-open-standalone-player" href="player.html" target="_blank" rel="noopener noreferrer" class="action-btn player-link-btn" title="Open the standalone Retro Arcade Player (with Level Selector & Random Level)">
+          <span aria-hidden="true">🎮</span>
+          <span>Player</span>
+        </a>
+
         <button id="btn-open-arcade" class="action-btn arcade-btn" title="Browse published Arcade levels, enter a code, or publish with live Key-Value settings">
           <span aria-hidden="true">★</span>
           <span>Arcade</span>
