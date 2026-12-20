@@ -151,10 +151,14 @@ export function sanitizeLevelRecordMetadata({ code, title, theme, roomCount, isP
  * Only whitelisted gameplay tuning keys can patch physics; all values are strictly clamped.
  * Never mutates the original project object or Object.prototype.
  */
-export function applyLevelKvOverrides(project, kvEntries = []) {
+export function applyLevelKvOverrides(rawProject, kvEntries = []) {
+  const project =
+    rawProject && typeof rawProject === 'object' && !Array.isArray(rawProject.rooms) && rawProject.project
+      ? rawProject.project
+      : rawProject;
   const patched = {
     ...project,
-    physics: { ...(project.physics || {}) },
+    physics: { ...(project?.physics || {}) },
   };
   const metadata = Object.create(null);
   const customPairs = [];

@@ -294,8 +294,8 @@ export async function fetchPlayableCloudLevel(rawCode) {
     kvEntries = [];
   }
 
-  const decoded = await decodeSharedHash(record.payload);
-  const { project, metadata, customPairs, appliedOverrides } = applyLevelKvOverrides(decoded, kvEntries);
+  const { project: decodedProject } = await decodeSharedHash(record.payload);
+  const { project, metadata, customPairs, appliedOverrides } = applyLevelKvOverrides(decodedProject, kvEntries);
   return {
     record,
     project,

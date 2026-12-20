@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PlatformerEngine } from '../src/engine.js';
+import { createNewProject } from '../src/project.js';
+import { TILES, TILE_SIZE } from '../src/constants.js';
+import { encodeSharedGame, decodeSharedHash } from '../src/shareCodec.js';
+import { applyLevelKvOverrides } from '../src/levelKv.js';
+
+const dummyAudio = { play() {}, ensureContext() {} };
+const dummyRenderer = { getCanvas() { return null; } };
+
+function makeEngine() {
+  return new PlatformerEngine({
+    spriteRenderer: dummyRenderer,
+    audio: dummyAudio,
+    onWin() {},
+    onPickup() {},
+    onAbilityChange() {},
+    onHaptic() {},
+  });
+}
+
+function stepFrames(engine, count, dt = 1 / 60) {
+  for (let i = 0; i < count; i++) {
+    engine.update(dt);
+  }
+}
+
+test('player lands solidly on ground across all 6 premade levels and never falls through', () => {
+  const templates = ['marathon', 'crateria', 'brinstar', 'fortress', 'skyrun', 'cavern'];
+  for (const id of templates) {
+    const proj = createNewProject(id);
+    const eng = makeEngine();
+    eng.start(proj, 0);
+    stepFrames(eng, 90);
+    assert.equal(eng.player.onGround, true, `Template ${id} player should stand on ground`);
+    assert.ok(eng.player.y < eng.rows * TILE_SIZE, `Template ${id} player fell out of world`);
+  }
+});
+
+test('decoded cloud level (#play=v2.) + applyLevelKvOverrides keeps valid grid and solid ground', async () => {
+  const orig = createNewProject('marathon');
+  const { hash } = await encodeSharedGame(orig);
+  const decodedWrapper = await decodeSharedHash(hash);
+
+  // Test both proper destructured project and defensive wrapper unwrap
+  for (const input of [decodedWrapper.project, decodedWrapper]) {
+    const { project } = applyLevelKvOverrides(input, [
+      { key: 'difficulty', value: 'Hard', valueType: 'string' },
+      { key: 'gravityOverride', value: '1400', valueType: 'number' },
+    ]);
+    const eng = makeEngine();
+    eng.start(project, 0);
+    stepFrames(eng, 90);
+    assert.equal(eng.player.onGround, true, 'Decoded cloud level player must stand on solid ground');
+    assert.equal(eng.project.physics.gravity, 1400);
+    assert.ok(eng.player.y < eng.rows * TILE_SIZE);
+  }
+});
+
+test('one-way platforms catch high-speed falls and do NOT drop through when running sideways with down held', () => {
+  const proj = createNewProject('blank');
+  const room = proj.rooms[0];
+  // Clear room and place a one-way platform bridge at row 12, cols 2..20, and solid ground at row 18
+  for (let r = 0; r < room.rows; r++) {
+    for (let c = 0; c < room.cols; c++) {
+      room.grid[r][c] = TILES.EMPTY;
+    }
+  }
+  for (let c = 1; c <= 25; c++) {
+    room.grid[12][c] = TILES.PLATFORM;
+    room.grid[18][c] = TILES.GRASS;
+  }
+  room.grid[2][5] = TILES.SPAWN; // Drop from 10 tiles high to hit terminal velocity!
+  proj.physics.gravity = 1800;
+
+  const eng = makeEngine();
+  eng.start(proj, 0);
+  // Hold right + down simultaneously (simulating diagonal mobile touch D-pad!)
+  eng.setKey('right', true);
+  eng.setKey('down', true);
+  stepFrames(eng, 120);
+
+  const platformTopY = 12 * TILE_SIZE;
+  assert.equal(eng.player.onGround, true, 'Player must land on one-way platform even when falling fast with down+right held');
+  assert.equal(eng.player.y + eng.player.h, platformTopY, 'Player feet should rest cleanly on top of row 12 one-way platform');
+
+  // Now release right and deliberately tap pure down -> SHOULD drop through!
+  eng.setKey('right', false);
+  eng.setKey('down', false);
+  stepFrames(eng, 2);
+  eng.setKey('down', true);
+  stepFrames(eng, 45);
+  assert.ok(eng.player.y + eng.player.h > platformTopY + 16, 'Deliberate pure-down tap should drop through one-way platform');
+  assert.equal(eng.player.y + eng.player.h, 18 * TILE_SIZE, 'Player should land cleanly on lower solid ground');
+});
+
+test('moving platforms carry player horizontally, vertically rising, and vertically descending without fall-through', () => {
+  const proj = createNewProject('blank');
+  const room = proj.rooms[0];
+  for (let r = 0; r < room.rows; r++) {
+    for (let c = 0; c < room.cols; c++) {
+      room.grid[r][c] = TILES.EMPTY;
+    }
+  }
+  // Vertical elevator moving rapidly between row 14 and row 6
+  room.grid[14][10] = TILES.MOVING_PLATFORM;
+  room.contraptions.platforms['10,14'] = { endC: 16, endR: 6, speed: 120 };
+  room.grid[10][10] = TILES.SPAWN;
+
+  const eng = makeEngine();
+  eng.start(proj, 0);
+
+  // Let player fall onto the fast-rising diagonal moving platform and ride it for 3 full seconds (up AND back down!)
+  stepFrames(eng, 180);
+  const plat = eng.movingPlatforms[0];
+  assert.equal(eng.player.onGround, true, 'Player must stay grounded on fast diagonal moving platform');
+  assert.ok(
+    Math.abs(eng.player.y + eng.player.h - plat.y) <= 2,
+    `Player feet (${eng.player.y + eng.player.h}) should stay locked to moving platform top (${plat.y})`
+  );
+});
