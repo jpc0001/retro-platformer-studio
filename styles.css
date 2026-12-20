@@ -40,6 +40,16 @@
 
 *, *::before, *::after {
   box-sizing: border-box;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection {
+  background: transparent;
 }
 
 html, body {
@@ -53,14 +63,29 @@ html, body {
   color: var(--text-primary);
   font-family: var(--font-ui);
   -webkit-font-smoothing: antialiased;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-  user-select: none;
   touch-action: manipulation;
 }
 
-input, textarea {
+input[type="text"],
+input[type="search"],
+input[type="number"],
+input[type="url"],
+input:not([type]),
+textarea {
+  -webkit-user-select: text;
+  -moz-user-select: text;
   user-select: text;
+  -webkit-touch-callout: default;
+}
+
+input[type="text"]::selection,
+input[type="search"]::selection,
+input[type="number"]::selection,
+input[type="url"]::selection,
+input:not([type])::selection,
+textarea::selection {
+  background: rgba(43, 155, 151, 0.45);
+  color: #fff;
 }
 
 button:focus-visible,

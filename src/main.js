@@ -21,7 +21,8 @@ import { LevelEditor } from './levelEditor.js';
 import { PixelEditor } from './pixelEditor.js';
 import { GamesModal } from './gamesModal.js';
 import { CloudModal } from './cloudModal.js';
-import { TouchGamepad, triggerHaptic } from './touchControls.js';
+import { TouchGamepad, triggerHaptic, installNoSelectGuard } from './touchControls.js';
+installNoSelectGuard();
 import {
   encodeSharedGame,
   decodeSharedHash,
