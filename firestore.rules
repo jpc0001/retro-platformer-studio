@@ -1,0 +1,188 @@
+rules_version = '2';
+
+// Assumed Data Model:
+//   Collection levels (ID: levelCode, ^[A-Z0-9][A-Z0-9-]{3,23}$) ->
+//     code: string (required, immutable, matches levelCode),
+//     title: string (required, 1..32 chars),
+//     theme: string (required, enum: overworld | crateria | cavern | castle),
+//     roomCount: int (required, 1..8),
+//     payload: string (required, 10..16000 chars, ^#play=v[12][.][A-Za-z0-9_-]+$),
+//     isPublic: bool (required),
+//     ownerId: string (required, immutable, 1..128 chars, == request.auth.uid on create),
+//     ownerName: string (required, 1..40 chars),
+//     createdAt: timestamp (required, immutable, == request.time on create),
+//     updatedAt: timestamp (required, == request.time on create/update)
+//   Collection levelKv (ID: {levelCode}__{key}) ->
+//     levelCode: string (required, immutable, matches parent levels/{levelCode}),
+//     key: string (required, immutable, ^[a-zA-Z0-9_.-]{1,32}$, excludes prototype keys),
+//     value: string (required, 0..160 chars; 'true'|'false' when valueType == 'boolean'),
+//     valueType: string (required, enum: string | number | boolean),
+//     isPublic: bool (required, must match parent level isPublic),
+//     ownerId: string (required, immutable, 1..128 chars, matches parent level ownerId),
+//     updatedAt: timestamp (required, == request.time on create/update)
+//
+// Access Matrix:
+//   Collection levels ->
+//     get: existing doc if resource.data.isPublic == true OR authenticated owner (resource != null prevents null-deref and preserves anti-enumeration);
+//     list: public if resource.data.isPublic == true OR authenticated owner (resource.data.ownerId == request.auth.uid);
+//     create: authenticated creator (ownerId == request.auth.uid), server timestamps pinned, full schema validation;
+//     update: authenticated owner (resource.data.ownerId == request.auth.uid), code/ownerId/createdAt immutable, updatedAt pinned, full schema validation;
+//     delete: authenticated owner (resource.data.ownerId == request.auth.uid).
+//   Collection levelKv ->
+//     get: existing doc if resource.data.isPublic == true OR authenticated owner;
+//     list: public if resource.data.isPublic == true OR authenticated owner (resource.data.ownerId == request.auth.uid);
+//     create: authenticated owner of parent levels/{levelCode} (verified via exists/get), ownerId == request.auth.uid, isPublic matches parent, updatedAt pinned, full schema validation;
+//     update: authenticated owner (resource.data.ownerId == request.auth.uid) of parent levels/{levelCode}, levelCode/key/ownerId immutable, isPublic matches parent, updatedAt pinned, full schema validation;
+//     delete: authenticated owner (resource.data.ownerId == request.auth.uid).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidLevelCode(code) {
+      return code is string
+        && code.size() >= 4
+        && code.size() <= 24
+        && code.matches('^[A-Z0-9][A-Z0-9-]{3,23}$');
+    }
+
+    function isValidKvKey(k) {
+      return k is string
+        && k.size() >= 1
+        && k.size() <= 32
+        && k.matches('^[a-zA-Z0-9_.-]{1,32}$')
+        && k != '__proto__'
+        && k != 'prototype'
+        && k != 'constructor';
+    }
+
+    function isValidLevel(data, levelCode) {
+      return hasRequiredFields([
+          'code', 'title', 'theme', 'roomCount', 'payload',
+          'isPublic', 'ownerId', 'ownerName', 'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'code', 'title', 'theme', 'roomCount', 'payload',
+          'isPublic', 'ownerId', 'ownerName', 'createdAt', 'updatedAt'
+        ])
+        && isValidLevelCode(data.code)
+        && data.code == levelCode
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 32
+        && data.theme is string
+        && data.theme in ['overworld', 'crateria', 'cavern', 'castle']
+        && data.roomCount is int
+        && data.roomCount >= 1
+        && data.roomCount <= 8
+        && data.payload is string
+        && data.payload.size() >= 10
+        && data.payload.size() <= 16000
+        && data.payload.matches('^#play=v[12][.][A-Za-z0-9_-]+$')
+        && data.isPublic is bool
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerName is string
+        && data.ownerName.size() >= 1
+        && data.ownerName.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLevelKv(data, entryId) {
+      return hasRequiredFields([
+          'levelCode', 'key', 'value', 'valueType', 'isPublic', 'ownerId', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'levelCode', 'key', 'value', 'valueType', 'isPublic', 'ownerId', 'updatedAt'
+        ])
+        && isValidLevelCode(data.levelCode)
+        && isValidKvKey(data.key)
+        && entryId == data.levelCode + '__' + data.key
+        && data.value is string
+        && data.value.size() <= 160
+        && data.valueType is string
+        && data.valueType in ['string', 'number', 'boolean']
+        && (data.valueType != 'boolean' || data.value in ['true', 'false'])
+        && data.isPublic is bool
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isParentLevelOwner(levelCode, entryIsPublic) {
+      return exists(/databases/$(database)/documents/levels/$(levelCode))
+        && get(/databases/$(database)/documents/levels/$(levelCode)).data.ownerId == request.auth.uid
+        && get(/databases/$(database)/documents/levels/$(levelCode)).data.isPublic == entryIsPublic;
+    }
+
+    match /levels/{levelCode} {
+      allow get: if resource != null
+        && (resource.data.isPublic == true
+          || (isAuthenticated() && resource.data.ownerId == request.auth.uid));
+
+      allow list: if resource.data.isPublic == true
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && isValidLevel(request.resource.data, levelCode);
+
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['code', 'ownerId', 'createdAt'])
+        && request.resource.data.updatedAt == request.time
+        && isValidLevel(request.resource.data, levelCode);
+
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /levelKv/{entryId} {
+      allow get: if resource != null
+        && (resource.data.isPublic == true
+          || (isAuthenticated() && resource.data.ownerId == request.auth.uid));
+
+      allow list: if resource.data.isPublic == true
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.updatedAt == request.time
+        && isValidLevelKv(request.resource.data, entryId)
+        && isParentLevelOwner(request.resource.data.levelCode, request.resource.data.isPublic);
+
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['levelCode', 'key', 'ownerId'])
+        && request.resource.data.updatedAt == request.time
+        && isValidLevelKv(request.resource.data, entryId)
+        && isParentLevelOwner(request.resource.data.levelCode, request.resource.data.isPublic);
+
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

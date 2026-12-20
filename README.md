@@ -15,6 +15,8 @@ Once merged to `main` and GitHub Pages is set to **GitHub Actions** (Repo **Sett
 - **Hero Physics & Enemy Designer:** Instant console feel presets (*Mario × Metroid*, *Classic SNES Mario*, *Super Metroid*, *Hyper Runner*), hero physics sliders, ability toggles, plus per-enemy **HP**, **Speed**, **Stompable**, and **Blastable** tuning.
 - **8-Bit Sound Lab:** Customizable procedural Web Audio API retro SFX (`Jump`, `Coin`, `Blaster`, `Block Break`, `Stomp`, `Spring`, `Cape Swoop`, `Switch / Door`, `Power-Up`, `Hurt`, `Win`).
 - **My Games Library (Multiple Save Slots & Cloning):** Store up to 40 games locally in your browser with live pixel-art preview thumbnails, one-click **Clone** (Scratch-style remixing), inline renaming, quick play, and non-destructive `.json` Export/Import.
+- **Cloud Arcade & Centralized Level Key-Value Store:** Publish games with short arcade codes (e.g. `MARIO-7K3P`) and safe centralized key-value settings (`difficulty`, `tagline`, `author`, `parTime`, plus live gameplay overrides like `gravityOverride`, `runSpeedOverride`, and `capeEnabled`). Backed by Firestore (`retro-studio-db`), Google Sign-In for publishing/ownership, and audited least-privilege security rules (`firestore.rules`).
+- **Standalone Android APK Player (`android/`):** A dedicated Kotlin + AndroidX `WebViewAssetLoader` landscape handheld player app that fetches published Cloud Arcade levels & live key-value overrides, caches played levels for offline play, supports Bluetooth/USB gamepads and native haptics, and ships with built-in worlds—with 100% engine parity (including SNES Cape Feather). Built automatically via `.github/workflows/build-android-apk.yml`.
 - **Safe Serverless Shareable Links (`#play=v2.` & legacy `#play=v1.`):** Click **Share** to generate a compact multi-room share link (delta-encoded & deflated in the browser, \$0 storage). Friends open shared links in a **read-only memory sandbox** (strict CSP, zip-bomb cap, prototype-pollution guard, enemy cap) that never touches their saved games unless they click **Save Copy to My Games**.
 - **Mobile Handheld Player (Portrait Game Boy & Landscape GBA):** Opening a game or shared link on a phone switches into a dedicated handheld console—with an unobstructed top screen + docked tactile controller deck in portrait, full-bleed controls in landscape, continuous sliding multi-touch D-Pad, ability-aware `FIRE`/`DASH`/`SPIN` buttons that pop in when unlocked, and a **Tap to Play** iOS audio-unlock screen.
 
@@ -29,20 +31,29 @@ Once merged to `main` and GitHub Pages is set to **GitHub Actions** (Repo **Sett
 | Flip Edit ↔ Play | `P` or `Ctrl+Enter` (`Esc` to exit play) | Top `PLAY` / `EDIT` button |
 | Restart Run | `R` | `↻ Restart` button |
 
-## Run Locally & Tests
-No build step or dependencies required—serve the repo root with any static HTTP server:
+## Run Locally, Tests & Android APK Build
+Install dependencies, bundle the self-hosted Firebase SDK, and run the studio server (Node 22+):
 
 ```bash
-python3 -m http.server 8080
+npm install
+npm run build
+npm start
 ```
 
-Run the codec, security, and multi-room store unit tests (Node 22+):
+Run the codec, security, multi-room store, and centralized level key-value unit tests:
 
 ```bash
-node --test tests/shareCodec.test.mjs tests/projectStore.test.mjs
+npm test
 ```
 
-Then open `http://localhost:8080`.
+Build the standalone Android `.apk` locally (requires JDK 21 + Android SDK 35):
+
+```bash
+npm run build
+npm run sync:android
+gradle -p android assembleDebug
+# Output: android/app/build/outputs/apk/debug/app-debug.apk
+```
 
 ## Documentation
 - [Requirements Spec & Design (v2)](docs/SPEC.md)

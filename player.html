@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firestore.googleapis.com; object-src 'none'; base-uri 'none';" />
+  <title>Retro Arcade Player</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="player.css" />
+</head>
+<body class="arcade-player-body">
+  <div id="player-app" class="player-shell">
+    <!-- ===================== ARCADE LOBBY VIEW ===================== -->
+    <section id="lobby-view" class="lobby-view" aria-label="Retro Arcade Lobby">
+      <header class="lobby-header">
+        <div class="lobby-brand">
+          <span class="brand-cartridge" aria-hidden="true">
+            <span class="cart-dot red"></span>
+            <span class="cart-dot amber"></span>
+            <span class="cart-dot teal"></span>
+          </span>
+          <div>
+            <h1 class="lobby-title">RETRO ARCADE</h1>
+            <p class="lobby-subtitle">Play web-built levels &amp; live key-value worlds</p>
+          </div>
+        </div>
+
+        <div class="lobby-code-form">
+          <input
+            id="player-code-input"
+            class="kv-input arcade-code-input"
+            type="text"
+            maxlength="24"
+            placeholder="LEVEL CODE (E.G. MARIO-7K3P)"
+            aria-label="Enter Level Code"
+          />
+          <button id="btn-player-load-code" class="action-btn accent-teal" type="button">▶ Play Code</button>
+        </div>
+      </header>
+
+      <div class="lobby-tabs" role="tablist" aria-label="Level Library">
+        <button class="lobby-tab-btn active" role="tab" aria-selected="true" data-lobby-tab="cloud">★ Cloud Arcade</button>
+        <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="saved">⬇ Saved Offline</button>
+        <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="builtin">🎮 Built-in Worlds</button>
+        <button id="btn-lobby-refresh" class="small-btn lobby-refresh-btn" type="button" title="Refresh cloud levels">↻ Refresh</button>
+      </div>
+
+      <div class="lobby-scroll">
+        <p id="lobby-status" class="mono-readout storage-readout lobby-status">Loading Cloud Arcade levels...</p>
+        <div id="lobby-grid" class="lobby-grid" aria-label="Playable levels"></div>
+      </div>
+    </section>
+
+    <!-- ===================== FULLSCREEN GAMEPLAY VIEW ===================== -->
+    <section id="play-view" class="play-view hidden" aria-label="Arcade Gameplay">
+      <div class="player-hud-bar">
+        <div class="player-hud-left">
+          <strong id="playing-level-title" class="player-hud-title">LEVEL</strong>
+          <span id="playing-level-code" class="player-hud-code hidden">CODE</span>
+          <span id="playing-kv-badge" class="player-hud-kv hidden">LIVE KV</span>
+        </div>
+        <div class="player-hud-actions">
+          <button id="btn-player-restart" class="handheld-btn" type="button" title="Restart">↻ Restart</button>
+          <button id="btn-player-mute" class="handheld-btn" type="button" title="Toggle Sound">♪ Sound</button>
+          <button id="btn-player-back" class="handheld-btn danger" type="button" title="Back to Arcade">✕ Lobby</button>
+        </div>
+      </div>
+
+      <div id="player-stage" class="player-stage">
+        <canvas id="player-canvas" aria-label="Platformer game canvas"></canvas>
+
+        <div id="player-pickup-toast" class="pickup-toast hidden" role="status" aria-live="polite">
+          <div class="pickup-toast-title" id="player-pickup-title">POWER-UP!</div>
+          <div class="pickup-toast-desc" id="player-pickup-desc">New ability unlocked</div>
+        </div>
+
+        <div id="player-win-overlay" class="play-overlay hidden" role="dialog" aria-modal="true">
+          <div class="overlay-card">
+            <div class="overlay-badge">COURSE CLEAR!</div>
+            <h2 id="player-win-title" class="overlay-title">VICTORY</h2>
+            <p id="player-win-stats" class="overlay-stats">Coins: 0/0 · Time: 0.0s</p>
+            <div class="overlay-actions">
+              <button id="btn-win-replay" class="play-btn" type="button">↻ Play Again</button>
+              <button id="btn-win-lobby" class="action-btn" type="button">★ Arcade Lobby</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sliding Multi-Touch Handheld Gamepad -->
+        <div id="player-touch-controls" class="touch-controls" aria-label="Touch Controls">
+          <div class="touch-dpad-zone" id="touch-dpad" role="group" aria-label="Directional Pad">
+            <div class="dpad-disc">
+              <div class="dpad-cross-h"></div>
+              <div class="dpad-cross-v"></div>
+              <div class="dpad-arrow up" data-dir="up" aria-hidden="true">▲</div>
+              <div class="dpad-arrow down" data-dir="down" aria-hidden="true">▼</div>
+              <div class="dpad-arrow left" data-dir="left" aria-hidden="true">◀</div>
+              <div class="dpad-arrow right" data-dir="right" aria-hidden="true">▶</div>
+              <div class="dpad-nub" id="dpad-nub" aria-hidden="true"></div>
+            </div>
+          </div>
+          <div class="touch-action-cluster" role="group" aria-label="Action Buttons">
+            <button class="touch-btn touch-secondary touch-blast hidden" data-key="shoot" type="button" aria-label="Blast">
+              <span class="touch-btn-label">BLAST</span>
+            </button>
+            <button class="touch-btn touch-secondary touch-dash hidden" data-key="dash" type="button" aria-label="Dash or Spin">
+              <span class="touch-btn-label">DASH</span>
+            </button>
+            <button class="touch-btn touch-primary touch-jump" data-key="jump" type="button" aria-label="Jump or Glide">
+              <span class="touch-btn-label">JUMP</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="player-toast" class="status-toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="src/playerMain.js"></script>
+</body>
+</html>

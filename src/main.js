@@ -20,11 +20,14 @@ import { PlatformerEngine } from './engine.js';
 import { LevelEditor } from './levelEditor.js';
 import { PixelEditor } from './pixelEditor.js';
 import { GamesModal } from './gamesModal.js';
+import { CloudModal } from './cloudModal.js';
 import { TouchGamepad, triggerHaptic } from './touchControls.js';
 import {
   encodeSharedGame,
   decodeSharedHash,
 } from './shareCodec.js';
+import { fetchPlayableCloudLevel } from './cloudLevels.js';
+import { normalizeLevelCode } from './levelKv.js';
 
 // Core singletons
 const store = new ProjectStore();
@@ -214,6 +217,34 @@ const gamesModal = new GamesModal({
   },
   onRequestImport() {
     document.getElementById('file-load-input').click();
+  },
+});
+
+// Cloud Arcade & Level Key-Value Modal
+const cloudModal = new CloudModal({
+  store,
+  onBeforeOpen() {
+    if (sharedPreviewProject) exitSharedPreview({ silent: true });
+    if (isPlaying) stopPlay();
+    releaseAllInputs();
+  },
+  onPlayCloudProject(loaded) {
+    enterSharedPreview(loaded.project);
+    const kvNote = loaded.appliedOverrides.length
+      ? ` (live KV: ${loaded.appliedOverrides.join(', ')})`
+      : '';
+    showStatusToast(`Playing ${loaded.record.code}: "${loaded.project.title}"${kvNote}`);
+  },
+  onCloneCloudProject(loaded) {
+    const res = store.addSharedProject(loaded.project);
+    if (!res.ok) {
+      showStatusToast(res.error);
+      return;
+    }
+    showStatusToast(`Cloned "${res.slot.project.title}" (${loaded.record.code}) to My Games!`);
+  },
+  onToast(msg) {
+    showStatusToast(msg);
   },
 });
 
@@ -533,6 +564,7 @@ function saveSharedCopyToLibrary() {
 
 function enterSharedPreview(project) {
   if (gamesModal.isOpen()) gamesModal.close();
+  if (cloudModal.isOpen()) cloudModal.close();
   if (isShareModalOpen()) closeShareModal();
 
   sharedPreviewProject = project;
@@ -585,13 +617,27 @@ function exitSharedPreview({ silent = false } = {}) {
 
 async function checkSharedHashOnUrl() {
   const hash = window.location.hash || '';
-  if (!hash.startsWith('#play=')) return;
-  try {
-    const { project } = await decodeSharedHash(hash);
-    enterSharedPreview(project);
-  } catch (err) {
-    clearShareHashFromUrl();
-    showStatusToast(err?.message || 'That shared game link was invalid — opened your studio instead.');
+  if (hash.startsWith('#play=')) {
+    try {
+      const { project } = await decodeSharedHash(hash);
+      enterSharedPreview(project);
+    } catch (err) {
+      clearShareHashFromUrl();
+      showStatusToast(err?.message || 'That shared game link was invalid — opened your studio instead.');
+    }
+    return;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const codeParam = normalizeLevelCode(params.get('code') || '');
+  if (codeParam) {
+    try {
+      showStatusToast(`Loading Arcade level ${codeParam}...`);
+      const loaded = await fetchPlayableCloudLevel(codeParam);
+      enterSharedPreview(loaded.project);
+    } catch (err) {
+      showStatusToast(err?.message || `Could not load Arcade level "${codeParam}".`);
+    }
   }
 }
 
@@ -1862,6 +1908,15 @@ function bindControls() {
     }, 1800);
   });
 
+  document.getElementById('btn-share-open-publish').addEventListener('click', () => {
+    const slotId = shareModalSlotId;
+    closeShareModal();
+    if (slotId && slotId !== store.getActiveId()) {
+      store.switchGame(slotId);
+    }
+    cloudModal.open('publish');
+  });
+
   document.getElementById('btn-share-download-json').addEventListener('click', () => {
     if (sharedPreviewProject && !shareModalSlotId) {
       const safeName = (sharedPreviewProject.title || 'shared-game')
@@ -1936,6 +1991,14 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape') {
       e.preventDefault();
       closeShareModal();
+    }
+    return;
+  }
+
+  if (cloudModal.isOpen()) {
+    if (e.code === 'Escape' && !isTextInputFocused()) {
+      e.preventDefault();
+      cloudModal.close();
     }
     return;
   }

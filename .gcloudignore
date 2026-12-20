@@ -1,0 +1,11 @@
+.git/
+.gitignore
+.github/
+.env
+.env.*
+android/
+tests/
+docs/
+_site/
+*.log
+README.md

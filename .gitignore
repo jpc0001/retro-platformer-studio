@@ -1,9 +1,24 @@
 # Dependencies
 node_modules/
 
+# Env files
+.env
+.env.*
+
+# Generated web vendor bundle (built via npm run build)
+src/vendor/firebase-sdk.js
+
 # Build outputs
 dist/
 build/
+_site/
+
+# Android build outputs & synced assets
+android/.gradle/
+android/local.properties
+android/app/build/
+android/app/src/main/assets/www/
+android/build/
 
 # Logs
 *.log

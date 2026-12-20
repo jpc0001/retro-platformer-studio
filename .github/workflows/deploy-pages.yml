@@ -25,13 +25,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build Firebase Web SDK bundle
+        run: |
+          npm install
+          npm run build
+
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
 
       - name: Stage static site artifact
         run: |
           mkdir -p _site
-          cp index.html styles.css _site/
+          cp index.html player.html styles.css player.css firebase-applet-config.json _site/
           cp -r src _site/
           touch _site/.nojekyll
 

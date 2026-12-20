@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "LevelRecord": {
+      "title": "Published Platformer Level",
+      "description": "A published game level keyed by its short arcade code, containing its validated compressed payload and public/private visibility.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Unique uppercase arcade level code matching the document ID.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9][A-Z0-9-]{3,23}$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Sanitized game display title.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "theme": {
+          "type": "string",
+          "description": "Visual world theme ID.",
+          "enum": ["overworld", "crateria", "cavern", "castle"]
+        },
+        "roomCount": {
+          "type": "integer",
+          "description": "Number of rooms in the world (1 to 8).",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "payload": {
+          "type": "string",
+          "description": "Compressed #play=v2. level payload validated by shareCodec.",
+          "minLength": 10,
+          "maxLength": 16000,
+          "pattern": "^#play=v[12][.][A-Za-z0-9_-]+$"
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the level is playable publicly in the Cloud Arcade and Android player."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the creator who owns this level.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Creator display name shown on arcade cards.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the level was first published."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the level was last updated."
+        }
+      },
+      "required": [
+        "code",
+        "title",
+        "theme",
+        "roomCount",
+        "payload",
+        "isPublic",
+        "ownerId",
+        "ownerName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LevelKvEntry": {
+      "title": "Level Key-Value Pair",
+      "description": "A safe centralized key-value pair bound to a published level for live metadata or validated gameplay tuning overrides.",
+      "type": "object",
+      "properties": {
+        "levelCode": {
+          "type": "string",
+          "description": "Parent level arcade code.",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9][A-Z0-9-]{3,23}$"
+        },
+        "key": {
+          "type": "string",
+          "description": "Validated key name.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_.-]{1,32}$"
+        },
+        "value": {
+          "type": "string",
+          "description": "Sanitized string representation of the key's value.",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "valueType": {
+          "type": "string",
+          "description": "Declared primitive type for client parsing.",
+          "enum": ["string", "number", "boolean"]
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Matches parent level visibility so public players can load live level KV overrides."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the creator who owns this key-value pair.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last KV update."
+        }
+      },
+      "required": [
+        "levelCode",
+        "key",
+        "value",
+        "valueType",
+        "isPublic",
+        "ownerId",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/levels/{levelCode}": {
+      "schema": "LevelRecord",
+      "description": "Centralized published platformer levels keyed by short uppercase arcade code."
+    },
+    "/levelKv/{entryId}": {
+      "schema": "LevelKvEntry",
+      "description": "Centralized key-value pairs for published levels (deterministic ID: {levelCode}__{key})."
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "retro-platformer-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Retro Platformer Studio — NES/SNES-inspired 2D pixel-art platformer maker with centralized Firestore level key-value store and Android arcade player.",
+  "scripts": {
+    "start": "node server.js",
+    "build": "node scripts/build-firebase-vendor.mjs",
+    "sync:android": "node scripts/sync-android-assets.mjs",
+    "test": "node --test tests/shareCodec.test.mjs tests/projectStore.test.mjs tests/levelKv.test.mjs"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase": "^11.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
