@@ -8,7 +8,7 @@
     "start": "node server.js",
     "build": "node scripts/build-firebase-vendor.mjs",
     "sync:android": "node scripts/sync-android-assets.mjs",
-    "test": "node --test tests/shareCodec.test.mjs tests/projectStore.test.mjs tests/levelKv.test.mjs tests/clearCheck.test.mjs"
+    "test": "node --test tests/shareCodec.test.mjs tests/projectStore.test.mjs tests/levelKv.test.mjs tests/clearCheck.test.mjs tests/playerCatalog.test.mjs"
   },
   "dependencies": {
     "express": "^4.21.2",
