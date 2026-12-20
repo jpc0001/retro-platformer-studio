@@ -6,6 +6,7 @@ import { PlatformerEngine } from './engine.js';
 import { TouchGamepad, triggerHaptic } from './touchControls.js';
 import { decodeSharedHash } from './shareCodec.js';
 import { applyLevelKvOverrides, normalizeLevelCode } from './levelKv.js';
+import { formatClearTime, recordVerifiedClear } from './clearCheck.js';
 import {
   fetchPlayableCloudLevel,
   listLevelKvPairs,
@@ -166,6 +167,14 @@ const engine = new PlatformerEngine({
   onWin({ coins, totalCoins, time }) {
     document.getElementById('player-win-title').textContent = (activePlayMeta?.title || 'VICTORY').toUpperCase();
     document.getElementById('player-win-stats').textContent = `Coins: ${coins}/${totalCoins}  ·  Time: ${time.toFixed(1)}s`;
+    if (activePlayMeta?.project) {
+      recordVerifiedClear(activePlayMeta.project, {
+        timeSec: time,
+        coins,
+        totalCoins,
+        source: 'player',
+      }).catch(() => {});
+    }
     winOverlay.classList.remove('hidden');
     nativeHaptic([20, 40, 28]);
   },
@@ -380,11 +389,12 @@ async function renderLobby() {
       }
       lobbyStatus.textContent = `${levels.length} Cloud Arcade level${levels.length === 1 ? '' : 's'} ready`;
       for (const lvl of levels) {
+        const clearLabel = lvl.clearTimeMs ? ` · ✓ ${formatClearTime(lvl.clearTimeMs)}` : '';
         lobbyGrid.appendChild(
           buildLobbyCard({
             title: lvl.title,
             code: lvl.code,
-            subtitle: `By ${lvl.ownerName} · ${lvl.roomCount} room${lvl.roomCount === 1 ? '' : 's'} · ${lvl.theme}`,
+            subtitle: `By ${lvl.ownerName} · ${lvl.roomCount} room${lvl.roomCount === 1 ? '' : 's'} · ${lvl.theme}${clearLabel}`,
             payload: lvl.payload,
             kvEntriesPromise: listLevelKvPairs(lvl.code, { ownerOnly: false }),
             onPlay: () => playCloudCode(lvl.code),

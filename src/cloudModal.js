@@ -8,12 +8,14 @@ import {
   generateLevelCode,
   normalizeLevelCode,
 } from './levelKv.js';
+import { formatClearTime, getVerifiedClear } from './clearCheck.js';
 import {
   deleteCloudLevel,
   fetchPlayableCloudLevel,
   getSignedInUser,
   getStandaloneBrowserUrl,
   isEmbeddedPreviewFrame,
+  isGoogleUser,
   listLevelKvPairs,
   listMyCloudLevels,
   listPublicLevels,
@@ -81,16 +83,19 @@ async function copyText(str) {
 }
 
 export class CloudModal {
-  constructor({ store, onBeforeOpen, onPlayCloudProject, onCloneCloudProject, onToast }) {
+  constructor({ store, onBeforeOpen, onPlayCloudProject, onCloneCloudProject, onStartClearCheck, onToast }) {
     this.store = store;
     this.onBeforeOpen = onBeforeOpen || (() => {});
     this.onPlayCloudProject = onPlayCloudProject || (() => {});
     this.onCloneCloudProject = onCloneCloudProject || (() => {});
+    this.onStartClearCheck = onStartClearCheck || (() => {});
     this.onToast = onToast || (() => {});
 
     this.modalEl = document.getElementById('arcade-modal');
     this.activeTab = 'browse'; // 'browse' | 'publish' | 'mine'
     this.currentUser = null;
+    this.currentVerifiedClear = null;
+    this.clearCheckSeq = 0;
     this.kvRows = [
       { key: 'difficulty', valueType: 'string', value: 'Normal' },
       { key: 'tagline', valueType: 'string', value: '' },
@@ -233,9 +238,16 @@ export class CloudModal {
           value: preset.defaultValue,
         });
         this.renderKvEditor();
+        this.refreshClearCheckStatus();
       });
       presetRow.appendChild(chip);
     }
+
+    document.getElementById('btn-run-clear-check').addEventListener('click', () => {
+      const kvPairs = this.getNonEmptyKvRows();
+      this.close();
+      this.onStartClearCheck(kvPairs);
+    });
 
     document.getElementById('btn-publish-submit').addEventListener('click', () => this.handlePublish());
 
@@ -254,6 +266,10 @@ export class CloudModal {
         this.onToast('Copied short Arcade play link!');
       }
     });
+  }
+
+  getNonEmptyKvRows() {
+    return this.kvRows.filter((r) => String(r.key || '').trim() && String(r.value ?? '').trim() !== '');
   }
 
   showAuthFallbackBanner(reason = '') {
@@ -307,21 +323,95 @@ export class CloudModal {
     }
   }
 
+  syncPublishButtonState() {
+    const submitBtn = document.getElementById('btn-publish-submit');
+    if (!submitBtn || this.publishing) return;
+    const user = this.currentUser || getSignedInUser();
+    const googleOk = isGoogleUser(user);
+    const clearOk = Boolean(this.currentVerifiedClear);
+
+    submitBtn.disabled = !(googleOk && clearOk);
+    if (!googleOk) {
+      submitBtn.textContent = '🔒 Sign in with Google to Publish';
+    } else if (!clearOk) {
+      submitBtn.textContent = '🚩 Complete Clear Check to Publish';
+    } else {
+      submitBtn.textContent = '★ Publish Level & Key-Value Settings';
+    }
+  }
+
   syncAuthUI() {
     const user = this.currentUser || getSignedInUser();
+    const googleOk = isGoogleUser(user);
     const statusEl = document.getElementById('cloud-auth-status');
     const signInBtn = document.getElementById('btn-cloud-signin');
     const signOutBtn = document.getElementById('btn-cloud-signout');
-    if (user) {
-      statusEl.textContent = `Signed in as ${user.displayName || user.email || 'Creator'}`;
+    const gateRow = document.getElementById('gate-auth-row');
+    const gateIcon = document.getElementById('gate-auth-icon');
+
+    if (googleOk) {
+      statusEl.textContent = `Signed in with Google as ${user.displayName || user.email || 'Creator'}`;
       signInBtn.classList.add('hidden');
       signOutBtn.classList.remove('hidden');
+      if (gateRow) {
+        gateRow.classList.add('gate-passed');
+        gateRow.classList.remove('gate-pending');
+      }
+      if (gateIcon) gateIcon.textContent = '✓';
       this.hideAuthFallbackBanner();
     } else {
-      statusEl.textContent = 'Not signed in — you will be prompted to sign in with Google when publishing.';
+      statusEl.textContent = 'Sign in with your Google account to upload or publish levels.';
       signInBtn.classList.remove('hidden');
       signOutBtn.classList.add('hidden');
+      if (gateRow) {
+        gateRow.classList.remove('gate-passed');
+        gateRow.classList.add('gate-pending');
+      }
+      if (gateIcon) gateIcon.textContent = '🔒';
     }
+    this.syncPublishButtonState();
+  }
+
+  async refreshClearCheckStatus() {
+    const seq = ++this.clearCheckSeq;
+    const gateRow = document.getElementById('gate-clear-row');
+    const gateIcon = document.getElementById('gate-clear-icon');
+    const statusEl = document.getElementById('publish-clear-status');
+    const runBtn = document.getElementById('btn-run-clear-check');
+
+    let verified = null;
+    try {
+      verified = await getVerifiedClear(this.store.project, this.getNonEmptyKvRows());
+    } catch {
+      verified = null;
+    }
+    if (seq !== this.clearCheckSeq) return;
+
+    this.currentVerifiedClear = verified;
+    if (verified) {
+      if (gateRow) {
+        gateRow.classList.add('gate-passed');
+        gateRow.classList.remove('gate-pending');
+      }
+      if (gateIcon) gateIcon.textContent = '✓';
+      if (statusEl) {
+        const via = verified.source === 'player' ? 'Studio Player' : 'Studio Editor';
+        statusEl.textContent = `Clear Check verified in ${formatClearTime(verified.clearTimeMs)} (${via}) — ready to publish!`;
+      }
+      if (runBtn) runBtn.textContent = '↻ Re-run Clear Check';
+    } else {
+      if (gateRow) {
+        gateRow.classList.remove('gate-passed');
+        gateRow.classList.add('gate-pending');
+      }
+      if (gateIcon) gateIcon.textContent = '🚩';
+      if (statusEl) {
+        statusEl.textContent =
+          'Complete this level from Room 1 in the Studio Editor or Player (with these settings) to unlock publishing.';
+      }
+      if (runBtn) runBtn.textContent = '▶ Run Clear Check';
+    }
+    this.syncPublishButtonState();
   }
 
   preparePublishForm({ existingCode = null, existingPublic = true, existingKv = null } = {}) {
@@ -345,6 +435,7 @@ export class CloudModal {
       }));
     }
     this.renderKvEditor();
+    this.refreshClearCheckStatus();
   }
 
   renderKvEditor() {
@@ -372,6 +463,7 @@ export class CloudModal {
       keyInput.setAttribute('aria-label', 'Setting key');
       keyInput.addEventListener('input', () => {
         row.key = keyInput.value;
+        this.refreshClearCheckStatus();
       });
       keyInput.addEventListener('keydown', (e) => e.stopPropagation());
 
@@ -391,6 +483,7 @@ export class CloudModal {
           row.value = 'true';
         }
         this.renderKvEditor();
+        this.refreshClearCheckStatus();
       });
 
       let valInput;
@@ -407,6 +500,7 @@ export class CloudModal {
         }
         valInput.addEventListener('change', () => {
           row.value = valInput.value;
+          this.refreshClearCheckStatus();
         });
       } else {
         valInput = document.createElement('input');
@@ -418,6 +512,7 @@ export class CloudModal {
         valInput.setAttribute('aria-label', 'Setting value');
         valInput.addEventListener('input', () => {
           row.value = valInput.value;
+          this.refreshClearCheckStatus();
         });
         valInput.addEventListener('keydown', (e) => e.stopPropagation());
       }
@@ -431,6 +526,7 @@ export class CloudModal {
       removeBtn.addEventListener('click', () => {
         this.kvRows.splice(index, 1);
         this.renderKvEditor();
+        this.refreshClearCheckStatus();
       });
 
       el.append(keyInput, typeSelect, valInput, removeBtn);
@@ -447,6 +543,23 @@ export class CloudModal {
     errEl.classList.add('hidden');
     resultBox.classList.add('hidden');
 
+    const user = this.currentUser || getSignedInUser();
+    if (!isGoogleUser(user)) {
+      errEl.textContent = 'Please sign in with Google before publishing your level.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    const nonEmptyKv = this.getNonEmptyKvRows();
+    const verified = await getVerifiedClear(this.store.project, nonEmptyKv);
+    if (!verified) {
+      this.currentVerifiedClear = null;
+      this.syncPublishButtonState();
+      errEl.textContent = 'Clear Check required! Click "Run Clear Check" and beat the level from Room 1 before publishing.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
     const rawCode = document.getElementById('publish-code-input').value;
     const code = normalizeLevelCode(rawCode);
     if (!code) {
@@ -456,7 +569,6 @@ export class CloudModal {
     }
 
     const isPublic = document.getElementById('publish-public-toggle').checked;
-    const nonEmptyKv = this.kvRows.filter((r) => String(r.key || '').trim() && String(r.value ?? '').trim() !== '');
 
     this.publishing = true;
     submitBtn.disabled = true;
@@ -472,8 +584,9 @@ export class CloudModal {
       if (!result) return;
       document.getElementById('publish-code-input').value = result.code;
       document.getElementById('published-result-code').textContent = result.code;
+      const clearStr = result.clearTimeMs ? ` · Cleared ${formatClearTime(result.clearTimeMs)}` : '';
       document.getElementById('published-result-meta').textContent =
-        `${result.isPublic ? 'Live in Arcade & Android' : 'Private Cloud Draft'} · ${result.kvCount} key-value setting${result.kvCount === 1 ? '' : 's'} saved`;
+        `${result.isPublic ? 'Live in Arcade & Android' : 'Private Cloud Draft'} · ${result.kvCount} KV setting${result.kvCount === 1 ? '' : 's'}${clearStr}`;
       resultBox.classList.remove('hidden');
       this.onToast(`Published "${result.title}" as ${result.code}!`);
       this.syncAuthUI();
@@ -491,8 +604,7 @@ export class CloudModal {
       errEl.classList.remove('hidden');
     } finally {
       this.publishing = false;
-      submitBtn.disabled = false;
-      submitBtn.textContent = 'Publish Level & Key-Value Settings';
+      this.syncPublishButtonState();
     }
   }
 
@@ -608,7 +720,8 @@ export class CloudModal {
 
     const meta = document.createElement('div');
     meta.className = 'game-card-meta';
-    meta.textContent = `By ${level.ownerName} · ${level.roomCount} room${level.roomCount === 1 ? '' : 's'} · ${level.theme}`;
+    const clearLabel = level.clearTimeMs ? ` · ✓ ${formatClearTime(level.clearTimeMs)}` : '';
+    meta.textContent = `By ${level.ownerName} · ${level.roomCount} room${level.roomCount === 1 ? '' : 's'} · ${level.theme}${clearLabel}`;
     body.appendChild(meta);
 
     const kvBar = document.createElement('div');

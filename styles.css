@@ -2729,3 +2729,87 @@ input[type="range"] {
   }
 }
 
+/* ===================== Publish Gate Checklist & Clear Check ===================== */
+.publish-gates-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.publish-gate-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-well);
+  border: 1px solid var(--border-strong);
+}
+
+.publish-gate-row.gate-pending {
+  border-color: rgba(230, 168, 37, 0.42);
+  background: rgba(230, 168, 37, 0.08);
+}
+
+.publish-gate-row.gate-passed {
+  border-color: rgba(44, 163, 108, 0.55);
+  background: rgba(44, 163, 108, 0.14);
+}
+
+.publish-gate-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 200px;
+}
+
+.publish-gate-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.publish-gate-row.gate-passed .publish-gate-icon {
+  background: rgba(44, 163, 108, 0.25);
+  border-color: rgba(44, 163, 108, 0.65);
+  color: #8ae8ba;
+}
+
+.publish-gate-title {
+  display: block;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.overlay-clear-status {
+  margin: 0 0 14px;
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.overlay-clear-status.clear-verified {
+  background: rgba(44, 163, 108, 0.2);
+  border: 1px solid rgba(44, 163, 108, 0.55);
+  color: #8ae8ba;
+}
+
+.overlay-clear-status.clear-hint {
+  background: rgba(230, 168, 37, 0.16);
+  border: 1px solid rgba(230, 168, 37, 0.45);
+  color: #ffe291;
+}
+
+
