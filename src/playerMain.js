@@ -28,15 +28,17 @@ function isAndroidApk() {
   return Boolean(window.AndroidBridge && typeof window.AndroidBridge.getPlatform === 'function');
 }
 
-function isTouchDevice() {
+function isMobileViewport() {
   if (isAndroidApk()) return true;
   const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-  return coarse || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
+  const portraitPhone = window.innerWidth <= 768;
+  const landscapePhone = window.innerHeight <= 540 && window.innerWidth <= 960;
+  return coarse || portraitPhone || landscapePhone || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
 }
 
 const audio = new RetroAudio();
 let isMuted = false;
-let touchPadEnabled = isTouchDevice();
+let touchPadEnabled = isMobileViewport();
 let activeLobbyTab = 'all';
 let activeThemeFilter = 'all';
 let activeSearchQuery = '';
@@ -101,7 +103,8 @@ function showPickup(title, desc) {
 }
 
 function syncTouchControlsVisibility() {
-  touchControlsEl.classList.toggle('hidden', !touchPadEnabled);
+  const show = touchPadEnabled || isMobileViewport();
+  touchControlsEl.classList.toggle('hidden', !show);
   const btn = document.getElementById('btn-player-touch');
   if (btn) {
     btn.classList.toggle('active', touchPadEnabled);
@@ -310,7 +313,16 @@ if (typeof ResizeObserver !== 'undefined') {
   const ro = new ResizeObserver(() => resizeCanvas());
   ro.observe(stageEl);
 }
-window.addEventListener('resize', resizeCanvas);
+window.addEventListener('resize', () => {
+  resizeCanvas();
+  if (isPlaying) syncTouchControlsVisibility();
+});
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => {
+    resizeCanvas();
+    if (isPlaying) syncTouchControlsVisibility();
+  }, 120);
+});
 
 function launchProject(project, { key = '', code = '', appliedOverrides = [] } = {}) {
   audio.ensureContext();
@@ -763,7 +775,10 @@ document.getElementById('btn-win-lobby').addEventListener('click', returnToLobby
 document.getElementById('btn-player-mute').addEventListener('click', () => {
   isMuted = !isMuted;
   audio.setVolume(isMuted ? 0 : 0.65);
-  document.getElementById('btn-player-mute').textContent = isMuted ? '🔇 Muted' : '♪ Sound';
+  const iconEl = document.getElementById('btn-player-mute-icon');
+  const textEl = document.getElementById('btn-player-mute-text');
+  if (iconEl) iconEl.textContent = isMuted ? '🔇' : '♪';
+  if (textEl) textEl.textContent = isMuted ? 'Muted' : 'Sound';
 });
 
 // Main 60 FPS Loop
