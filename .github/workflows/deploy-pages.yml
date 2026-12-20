@@ -41,7 +41,7 @@ jobs:
       - name: Stage static site artifact
         run: |
           mkdir -p _site
-          cp index.html player.html styles.css player.css firebase-applet-config.json _site/
+          cp index.html player.html styles.css player.css manifest.json icon.svg firebase-applet-config.json _site/
           cp -r src _site/
           touch _site/.nojekyll
 

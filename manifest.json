@@ -1,0 +1,19 @@
+{
+  "name": "Retro Arcade Player",
+  "short_name": "Retro Arcade",
+  "description": "Standalone retro pixel-art platformer player and level studio.",
+  "start_url": "./player.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#151820",
+  "theme_color": "#151820",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
