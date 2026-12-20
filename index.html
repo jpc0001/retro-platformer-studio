@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firestore.googleapis.com; frame-src 'self' https://restful-mechanism-73x0l.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'none';" />
   <title>Retro Platformer Studio — NES/SNES 2D Game Maker</title>
   <meta name="description" content="A no-code retro pixel-art 2D platformer studio inspired by NES/SNES Mario and Metroid. Paint custom sprites, design scrolling levels, tune physics, and playtest instantly." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f232e'/%3E%3Crect x='2' y='2' width='12' height='8' rx='1' fill='%23268b8c'/%3E%3Crect x='4' y='4' width='8' height='4' fill='%23ffd23f'/%3E%3Ccircle cx='5' cy='13' r='1.5' fill='%23e84138'/%3E%3Ccircle cx='11' cy='13' r='1.5' fill='%232ca36c'/%3E%3C/svg%3E" />
@@ -64,6 +64,11 @@
       </div>
 
       <div class="topbar-right">
+        <button id="btn-open-arcade" class="action-btn arcade-btn" title="Browse published Arcade levels, enter a code, or publish with live Key-Value settings">
+          <span aria-hidden="true">★</span>
+          <span>Arcade</span>
+        </button>
+
         <button id="btn-open-games" class="action-btn games-btn" title="Switch, clone, or create saved games">
           <span aria-hidden="true">▤</span>
           <span>My Games</span>
@@ -655,8 +660,121 @@
         </div>
 
         <div class="modal-footer">
-          <span class="storage-tip">Want a permanent file backup too?</span>
+          <button id="btn-share-open-publish" class="action-btn accent-amber">★ Publish to Arcade &amp; Android</button>
           <button id="btn-share-download-json" class="action-btn">Download .json</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Cloud Arcade & Level Key-Value Modal -->
+    <div id="arcade-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="arcade-modal-title">
+      <div class="modal-shell arcade-modal-shell">
+        <div class="modal-header">
+          <div>
+            <h2 id="arcade-modal-title" class="modal-title">CLOUD ARCADE &amp; LEVEL SETTINGS</h2>
+            <p class="modal-subtitle">Publish levels with short arcade codes &amp; centralized key-value settings — playable on Web &amp; Android.</p>
+          </div>
+          <button id="btn-close-arcade-modal" class="icon-btn" aria-label="Close Cloud Arcade" title="Close (Esc)">✕</button>
+        </div>
+
+        <div class="arcade-tabs" role="tablist" aria-label="Cloud Arcade Sections">
+          <button class="arcade-tab-btn active" role="tab" aria-selected="true" data-arcade-tab="browse">Play Arcade</button>
+          <button class="arcade-tab-btn" role="tab" aria-selected="false" data-arcade-tab="publish">Publish &amp; Key-Value</button>
+          <button class="arcade-tab-btn" role="tab" aria-selected="false" data-arcade-tab="mine">My Published</button>
+        </div>
+
+        <!-- Pane 1: Browse & Play by Code -->
+        <div id="arcade-pane-browse" class="arcade-pane">
+          <div class="arcade-code-bar">
+            <input id="arcade-code-input" class="kv-input arcade-code-input" type="text" maxlength="24" placeholder="Enter Level Code (e.g. MARIO-7K3P)" aria-label="Level Arcade Code" />
+            <button id="btn-arcade-play-code" class="action-btn accent-teal">▶ Play Code</button>
+            <button id="btn-arcade-refresh" class="action-btn" title="Refresh published levels">↻ Refresh</button>
+          </div>
+          <p id="arcade-browse-status" class="mono-readout storage-readout arcade-status-line">Loading published levels...</p>
+          <div id="arcade-browse-grid" class="games-grid arcade-grid" aria-label="Published Arcade levels"></div>
+        </div>
+
+        <!-- Pane 2: Publish Current Level & Key-Value Pairs -->
+        <div id="arcade-pane-publish" class="arcade-pane hidden">
+          <div class="cloud-auth-bar">
+            <span id="cloud-auth-status" class="card-note">Not signed in — sign in with Google when publishing.</span>
+            <div class="cloud-auth-actions">
+              <button id="btn-cloud-signin" class="action-btn accent-teal">Sign in with Google</button>
+              <button id="btn-cloud-signout" class="action-btn hidden">Sign Out</button>
+            </div>
+          </div>
+
+          <div id="cloud-auth-fallback" class="share-warning hidden" role="alert">
+            <span id="cloud-auth-fallback-msg">Open in a full browser tab to sign in with Google:</span>
+            <a id="cloud-auth-fallback-link" href="#" target="_blank" rel="noopener noreferrer" class="action-btn accent-amber">Open in Browser to Sign In</a>
+          </div>
+
+          <div class="publish-meta-grid">
+            <div class="publish-field">
+              <label class="section-label" for="publish-code-input">ACTIVE GAME</label>
+              <strong id="publish-game-title" class="publish-game-title">Crateria Kingdom</strong>
+            </div>
+            <div class="publish-field">
+              <label class="section-label" for="publish-code-input">ARCADE LEVEL CODE</label>
+              <div class="publish-code-row">
+                <input id="publish-code-input" class="kv-input arcade-code-input" type="text" maxlength="24" placeholder="MARIO-7K3P" />
+                <button id="btn-publish-random-code" class="action-btn" type="button" title="Generate random arcade code">🎲 New Code</button>
+              </div>
+            </div>
+          </div>
+
+          <label class="toggle-item publish-visibility-toggle">
+            <div class="toggle-text">
+              <strong>Public in Cloud Arcade &amp; Android App</strong>
+              <span>Turn on so your Android app or friends can play this level with its short code (no sign-in required to play).</span>
+            </div>
+            <input id="publish-public-toggle" type="checkbox" class="console-switch" checked />
+          </label>
+
+          <div class="kv-section">
+            <div class="kv-section-header">
+              <div>
+                <span class="section-label">LEVEL KEY-VALUE SETTINGS</span>
+                <p class="card-note">Centralized key-value pairs stored safely alongside your level. Live tuning keys (like gravityOverride or capeEnabled) update Android &amp; web players instantly!</p>
+              </div>
+              <button id="btn-kv-add-custom" class="small-btn" type="button">+ Custom Pair</button>
+            </div>
+            <div id="kv-preset-chips" class="kv-preset-chips" aria-label="Quick key-value presets"></div>
+            <div id="publish-kv-list" class="kv-editor-list"></div>
+          </div>
+
+          <p id="publish-error-note" class="share-warning hidden" role="alert"></p>
+
+          <div class="publish-submit-row">
+            <button id="btn-publish-submit" class="action-btn accent-teal publish-submit-btn" type="button">Publish Level &amp; Key-Value Settings</button>
+          </div>
+
+          <div id="publish-result-box" class="publish-result-box hidden">
+            <div>
+              <span class="section-label">PUBLISHED ARCADE CODE</span>
+              <div class="publish-result-code-line">
+                <strong id="published-result-code" class="published-code-display">MARIO-7K3P</strong>
+                <span id="published-result-meta" class="card-note"></span>
+              </div>
+            </div>
+            <div class="publish-result-actions">
+              <button id="btn-copy-published-code" class="action-btn accent-amber" type="button">Copy Code</button>
+              <button id="btn-copy-published-link" class="action-btn" type="button">Copy Play Link</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane 3: My Published Levels -->
+        <div id="arcade-pane-mine" class="arcade-pane hidden">
+          <div id="arcade-mine-signin-box" class="arcade-empty-signin hidden">
+            <p class="card-note">Sign in with Google to view, edit key-value settings, or delete your published levels.</p>
+            <button id="btn-mine-signin" class="action-btn accent-teal">Sign in with Google</button>
+          </div>
+          <div class="arcade-mine-toolbar">
+            <span id="arcade-mine-status" class="mono-readout storage-readout"></span>
+            <button id="btn-mine-refresh" class="small-btn">↻ Refresh</button>
+          </div>
+          <div id="arcade-mine-grid" class="games-grid arcade-grid" aria-label="My published levels"></div>
         </div>
       </div>
     </div>
