@@ -13,6 +13,7 @@ import {
   listLevelKvPairs,
   listPublicLevels,
 } from './cloudLevels.js';
+import { createFullscreenController } from './fullscreen.js';
 
 const OFFLINE_CACHE_KEY = 'retro_arcade_player_cache_v1';
 const BUILTIN_TEMPLATES = [
@@ -43,6 +44,7 @@ let activeLobbyTab = 'all';
 let activeThemeFilter = 'all';
 let activeSearchQuery = '';
 let isPlaying = false;
+let userExitedFullscreen = false;
 let activePlayMeta = null;
 let activeSpriteRenderer = new SpriteRenderer(createNewProject('marathon').sprites);
 let toastTimer = null;
@@ -53,6 +55,7 @@ let cloudCatalog = [];
 let cloudFetchError = false;
 let catalogLoaded = false;
 
+const playerAppEl = document.getElementById('player-app');
 const lobbyView = document.getElementById('lobby-view');
 const playView = document.getElementById('play-view');
 const lobbyGrid = document.getElementById('lobby-grid');
@@ -66,10 +69,45 @@ const pickupToast = document.getElementById('player-pickup-toast');
 const winOverlay = document.getElementById('player-win-overlay');
 const touchControlsEl = document.getElementById('player-touch-controls');
 
-// Keep standalone Android APK focused strictly on playback (hide web studio link inside APK)
+function syncFullscreenUI(active) {
+  const buttons = [
+    {
+      btn: document.getElementById('btn-lobby-fullscreen'),
+      icon: document.getElementById('btn-lobby-fullscreen-icon'),
+      text: document.getElementById('btn-lobby-fullscreen-text'),
+    },
+    {
+      btn: document.getElementById('btn-player-fullscreen'),
+      icon: document.getElementById('btn-player-fullscreen-icon'),
+      text: document.getElementById('btn-player-fullscreen-text'),
+    },
+  ];
+  for (const item of buttons) {
+    if (!item.btn) continue;
+    item.btn.classList.toggle('active', active);
+    item.btn.setAttribute('aria-pressed', String(active));
+    item.btn.title = active ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)';
+    if (item.icon) item.icon.textContent = active ? '✕' : '⛶';
+    if (item.text) item.text.textContent = active ? 'Exit Full' : 'Full';
+  }
+  requestAnimationFrame(resizeCanvas);
+}
+
+const fullscreen = createFullscreenController(playerAppEl, {
+  onChange: syncFullscreenUI,
+});
+
+function requestAutoFullscreen() {
+  if (isAndroidApk() || userExitedFullscreen || fullscreen.isActive()) return;
+  fullscreen.enter();
+}
+
+// Keep standalone Android APK focused strictly on playback (hide web studio & browser fullscreen toggles inside APK)
 if (isAndroidApk()) {
-  const studioLink = document.getElementById('link-open-studio');
-  if (studioLink) studioLink.classList.add('hidden');
+  for (const id of ['link-open-studio', 'btn-lobby-fullscreen', 'btn-player-fullscreen']) {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  }
 }
 
 function nativeHaptic(pattern) {
@@ -359,6 +397,7 @@ function launchProject(project, { key = '', code = '', appliedOverrides = [] } =
 function returnToLobby() {
   if (!isPlaying) return;
   isPlaying = false;
+  userExitedFullscreen = false;
   engine.stop();
   engine.clearInputs();
   touchGamepad.releaseAll();
@@ -377,15 +416,16 @@ window.handleAndroidBackPress = () => {
   return false;
 };
 
-async function playCatalogItem(item) {
+async function playCatalogItem(item, { autoFullscreen = false } = {}) {
   if (!item) return;
+  if (autoFullscreen) requestAutoFullscreen();
   if (item.source === 'builtin') {
     const fresh = createNewProject(item.templateId);
     launchProject(fresh, { key: item.key, code: 'BUILT-IN' });
     return;
   }
   if (item.source === 'cloud') {
-    await playCloudCode(item.code, item.key);
+    await playCloudCode(item.code, item.key, { autoFullscreen });
     return;
   }
   if (item.source === 'saved') {
@@ -403,7 +443,7 @@ async function playCatalogItem(item) {
   }
 }
 
-async function playRandomFromCatalog() {
+async function playRandomFromCatalog({ autoFullscreen = false } = {}) {
   const filtered = getFilteredCatalogItems();
   const pool = filtered.length > 0 ? filtered : getAllCatalogItems();
   const picked = pickRandomLevel(pool, { excludeKey: activePlayMeta?.key || null });
@@ -411,16 +451,18 @@ async function playRandomFromCatalog() {
     showToast('No playable levels available yet.');
     return;
   }
+  if (autoFullscreen) requestAutoFullscreen();
   showToast(`🎲 Random Level: "${picked.title}" (${picked.code})`);
-  await playCatalogItem(picked);
+  await playCatalogItem(picked, { autoFullscreen: false });
 }
 
-async function playCloudCode(rawCode, knownKey = '') {
+async function playCloudCode(rawCode, knownKey = '', { autoFullscreen = false } = {}) {
   const code = normalizeLevelCode(rawCode);
   if (!code) {
     showToast('Enter a valid level code (e.g. MARIO-7K3P)');
     return;
   }
+  if (autoFullscreen) requestAutoFullscreen();
   showToast(`Loading ${code}...`);
   try {
     const loaded = await fetchPlayableCloudLevel(code);
@@ -496,7 +538,7 @@ function buildLobbyCard(item) {
   card.className = 'game-card arcade-card';
   card.dataset.levelKey = item.key;
 
-  const onPlay = () => playCatalogItem(item);
+  const onPlay = () => playCatalogItem(item, { autoFullscreen: true });
 
   const thumbWrap = document.createElement('div');
   thumbWrap.className = 'game-card-thumb-wrap';
@@ -675,7 +717,15 @@ function isInputFocused() {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (!isPlaying || isInputFocused()) return;
+  if (isInputFocused()) return;
+  if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey && !isAndroidApk()) {
+    if (e.repeat) return;
+    e.preventDefault();
+    const entered = fullscreen.toggle();
+    userExitedFullscreen = !entered;
+    return;
+  }
+  if (!isPlaying) return;
   if (e.code === 'Escape') {
     returnToLobby();
     return;
@@ -733,7 +783,7 @@ document.getElementById('btn-play-selected').addEventListener('click', () => {
   const selectedKey = selectorDropdown.value;
   const item = getAllCatalogItems().find((i) => i.key === selectedKey);
   if (item) {
-    playCatalogItem(item);
+    playCatalogItem(item, { autoFullscreen: true });
   } else {
     showToast('Select a level first!');
   }
@@ -744,19 +794,26 @@ hudLevelSelect.addEventListener('change', (e) => {
   e.target.blur();
   if (!key) return;
   const item = getAllCatalogItems().find((i) => i.key === key);
-  if (item) playCatalogItem(item);
+  if (item) playCatalogItem(item, { autoFullscreen: false });
 });
 
-document.getElementById('btn-random-level').addEventListener('click', () => playRandomFromCatalog());
-document.getElementById('btn-hud-random').addEventListener('click', () => playRandomFromCatalog());
-document.getElementById('btn-win-random').addEventListener('click', () => playRandomFromCatalog());
+document.getElementById('btn-random-level').addEventListener('click', () => playRandomFromCatalog({ autoFullscreen: true }));
+document.getElementById('btn-hud-random').addEventListener('click', () => playRandomFromCatalog({ autoFullscreen: false }));
+document.getElementById('btn-win-random').addEventListener('click', () => playRandomFromCatalog({ autoFullscreen: false }));
+
+const handleFullscreenButton = () => {
+  const entered = fullscreen.toggle();
+  userExitedFullscreen = !entered;
+};
+document.getElementById('btn-lobby-fullscreen')?.addEventListener('click', handleFullscreenButton);
+document.getElementById('btn-player-fullscreen')?.addEventListener('click', handleFullscreenButton);
 
 document.getElementById('btn-lobby-refresh').addEventListener('click', () => refreshCloudCatalog());
 
 const codeInput = document.getElementById('player-code-input');
-document.getElementById('btn-player-load-code').addEventListener('click', () => playCloudCode(codeInput.value));
+document.getElementById('btn-player-load-code').addEventListener('click', () => playCloudCode(codeInput.value, '', { autoFullscreen: true }));
 codeInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') playCloudCode(codeInput.value);
+  if (e.key === 'Enter') playCloudCode(codeInput.value, '', { autoFullscreen: true });
 });
 
 document.getElementById('btn-player-restart').addEventListener('click', () => {

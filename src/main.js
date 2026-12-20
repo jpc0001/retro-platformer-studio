@@ -29,6 +29,7 @@ import {
 import { fetchPlayableCloudLevel } from './cloudLevels.js';
 import { applyLevelKvOverrides, normalizeLevelCode } from './levelKv.js';
 import { formatClearTime, recordVerifiedClear } from './clearCheck.js';
+import { createFullscreenController } from './fullscreen.js';
 
 // Core singletons
 const store = new ProjectStore();
@@ -100,6 +101,27 @@ const touchControls = document.getElementById('touch-controls');
 const titleInput = document.getElementById('project-title-input');
 const sharedBanner = document.getElementById('shared-banner');
 const shareModal = document.getElementById('share-modal');
+
+function syncStudioFullscreenUI(active) {
+  const playFsBtn = document.getElementById('btn-play-fullscreen');
+  if (playFsBtn) {
+    playFsBtn.classList.toggle('active', active);
+    playFsBtn.setAttribute('aria-pressed', String(active));
+    playFsBtn.textContent = active ? '✕ Exit Full' : '⛶ Fullscreen';
+  }
+  const hhFsBtn = document.getElementById('btn-handheld-fullscreen');
+  if (hhFsBtn) {
+    hhFsBtn.classList.toggle('active', active);
+    hhFsBtn.setAttribute('aria-pressed', String(active));
+    hhFsBtn.textContent = active ? '✕' : '⛶';
+    hhFsBtn.title = active ? 'Exit Fullscreen' : 'Fullscreen';
+  }
+  requestAnimationFrame(() => resizeMainCanvas());
+}
+
+const studioFullscreen = createFullscreenController(appShell, {
+  onChange: syncStudioFullscreenUI,
+});
 
 function showStatusToast(msg) {
   const el = document.getElementById('status-toast');
@@ -505,6 +527,7 @@ function stopPlay() {
   activeClearCheckRun = false;
   activeClearCheckKv = null;
   releaseWakeLock();
+  studioFullscreen.exit();
   appShell.classList.remove('handheld-playing');
 
   engine.stop();
@@ -643,6 +666,7 @@ function exitSharedPreview({ silent = false } = {}) {
   isPlaying = false;
   waitingForTapStart = false;
   releaseWakeLock();
+  studioFullscreen.exit();
   appShell.classList.remove('handheld-playing');
 
   engine.stop();
@@ -2005,16 +2029,20 @@ function bindControls() {
   document.getElementById('btn-shared-exit').addEventListener('click', () => exitSharedPreview());
 
   document.getElementById('btn-handheld-save').addEventListener('click', saveSharedCopyToLibrary);
+  document.getElementById('btn-handheld-fullscreen')?.addEventListener('click', () => studioFullscreen.toggle());
   document.getElementById('btn-handheld-restart').addEventListener('click', () =>
     startPlay({ clearCheck: activeClearCheckRun, clearCheckKv: activeClearCheckKv })
   );
   document.getElementById('btn-handheld-exit').addEventListener('click', () => stopPlay());
+  document.getElementById('btn-play-fullscreen')?.addEventListener('click', () => studioFullscreen.toggle());
+  document.getElementById('btn-play-edit-fs')?.addEventListener('click', () => stopPlay());
 
   document.getElementById('btn-tap-start').addEventListener('click', () => {
     audio.ensureContext();
     waitingForTapStart = false;
     tapStartOverlay.classList.add('hidden');
     acquireWakeLock();
+    if (isMobileViewport()) studioFullscreen.enter();
     triggerHaptic(12);
     resizeMainCanvas();
   });
@@ -2114,6 +2142,12 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape') {
       if (e.repeat) return;
       stopPlay();
+      return;
+    }
+    if (e.code === 'KeyF') {
+      if (e.repeat) return;
+      e.preventDefault();
+      studioFullscreen.toggle();
       return;
     }
     if (e.code === 'KeyR') {

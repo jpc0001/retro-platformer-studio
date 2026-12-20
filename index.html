@@ -6,7 +6,13 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://lh3.googleusercontent.com https://www.google.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firestore.googleapis.com; frame-src 'self' https://restful-mechanism-73x0l.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'none';" />
   <title>Retro Platformer Studio — NES/SNES 2D Game Maker</title>
   <meta name="description" content="A no-code retro pixel-art 2D platformer studio inspired by NES/SNES Mario and Metroid. Paint custom sprites, design scrolling levels, tune physics, and playtest instantly." />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f232e'/%3E%3Crect x='2' y='2' width='12' height='8' rx='1' fill='%23268b8c'/%3E%3Crect x='4' y='4' width='8' height='4' fill='%23ffd23f'/%3E%3Ccircle cx='5' cy='13' r='1.5' fill='%23e84138'/%3E%3Ccircle cx='11' cy='13' r='1.5' fill='%232ca36c'/%3E%3C/svg%3E" />
+  <meta name="theme-color" content="#151820" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -294,11 +300,14 @@
               <span class="control-pill"><kbd>X</kbd>/<kbd>J</kbd> Blast</span>
               <span class="control-pill"><kbd>C</kbd>/<kbd>Shift</kbd> Spin/Dash</span>
               <span class="control-pill"><kbd>R</kbd> Restart</span>
+              <span class="control-pill"><kbd>F</kbd> Fullscreen</span>
               <span class="control-pill"><kbd>Esc</kbd> Edit</span>
             </div>
             <div class="subbar-group subbar-right">
               <button id="btn-play-restart" class="sub-btn">↻ Restart</button>
               <button id="btn-play-touch-toggle" class="sub-btn" aria-pressed="false">Touch Pad</button>
+              <button id="btn-play-fullscreen" class="sub-btn" aria-pressed="false" title="Toggle Fullscreen (F)">⛶ Fullscreen</button>
+              <button id="btn-play-edit-fs" class="sub-btn play-fs-only-btn" title="Exit Playtest (Esc)">✎ Edit</button>
             </div>
           </div>
 
@@ -310,6 +319,7 @@
             </div>
             <div class="handheld-bar-actions">
               <button id="btn-handheld-save" class="handheld-pill-btn accent hidden">+ Save</button>
+              <button id="btn-handheld-fullscreen" class="handheld-pill-btn" aria-pressed="false" aria-label="Toggle fullscreen" title="Fullscreen">⛶</button>
               <button id="btn-handheld-restart" class="handheld-pill-btn" aria-label="Restart level" title="Restart">↻</button>
               <button id="btn-handheld-exit" class="handheld-pill-btn" aria-label="Exit play mode" title="Exit">✕</button>
             </div>

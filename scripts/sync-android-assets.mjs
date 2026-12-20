@@ -23,7 +23,7 @@ for (const rel of requiredFiles) {
 rmSync(targetDir, { recursive: true, force: true });
 mkdirSync(targetDir, { recursive: true });
 
-for (const file of ['player.html', 'player.css', 'styles.css', 'firebase-applet-config.json']) {
+for (const file of ['player.html', 'player.css', 'styles.css', 'manifest.json', 'icon.svg', 'firebase-applet-config.json']) {
   cpSync(resolve(rootDir, file), resolve(targetDir, file));
 }
 

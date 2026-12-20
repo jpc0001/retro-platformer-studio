@@ -40,6 +40,13 @@ app.get('/styles.css', (_req, res) => {
 app.get('/player.css', (_req, res) => {
   res.sendFile(resolve(__dirname, 'player.css'));
 });
+app.get('/manifest.json', (_req, res) => {
+  res.type('application/manifest+json');
+  res.sendFile(resolve(__dirname, 'manifest.json'));
+});
+app.get('/icon.svg', (_req, res) => {
+  res.sendFile(resolve(__dirname, 'icon.svg'));
+});
 app.get('/firebase-applet-config.json', (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(resolve(__dirname, 'firebase-applet-config.json'));
