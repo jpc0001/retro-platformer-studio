@@ -26,8 +26,19 @@ function stepFrames(engine, count, dt = 1 / 60) {
   }
 }
 
-test('player lands solidly on ground across all 6 premade levels and never falls through', () => {
-  const templates = ['marathon', 'crateria', 'brinstar', 'fortress', 'skyrun', 'cavern'];
+test('player lands solidly on ground across all 10 premade levels and never falls through', () => {
+  const templates = [
+    'marathon',
+    'crateria',
+    'brinstar',
+    'fortress',
+    'skyrun',
+    'cavern',
+    'frostpeak',
+    'starfleet',
+    'cloudvault',
+    'clockwork',
+  ];
   for (const id of templates) {
     const proj = createNewProject(id);
     const eng = makeEngine();

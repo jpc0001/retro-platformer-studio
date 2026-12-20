@@ -7,6 +7,10 @@ export const TEMPLATE_CATALOG = [
   { id: 'fortress', label: 'Volcano Fortress (2 Rooms · Boss Keep)' },
   { id: 'cavern', label: 'Metroid Cavern (120×26 Maze)' },
   { id: 'skyrun', label: 'Sky Castle Run (144×24 Sky)' },
+  { id: 'frostpeak', label: 'Frostbite Peak (160×28 Ice Ridge)' },
+  { id: 'starfleet', label: 'Starfleet Hangar (2 Rooms · Blaster Boss)' },
+  { id: 'cloudvault', label: 'Cape Cloud Vault (184×30 Sky Flight)' },
+  { id: 'clockwork', label: 'Clockwork Citadel (156×26 Contraptions)' },
   { id: 'blank', label: 'Blank Canvas (120×24)' },
 ];
 
@@ -738,7 +742,388 @@ export function buildSkyRunLevel() {
 }
 
 /**
- * Starter 7: Blank Canvas (120×24) with clean floor + spawn + goal ready to paint
+ * Starter 7: "Frostbite Peak" — 160×28 Slippery Alpine Ice Ridge & Gondola Run!
+ */
+export function buildFrostPeakLevel() {
+  const cols = 160;
+  const rows = 28;
+  const g = makeEmptyGrid(cols, rows);
+  const c = createEmptyContraptions();
+
+  // Starting alpine outpost
+  fillRect(g, 0, 23, 20, 1, TILES.ICE);
+  fillRect(g, 0, 24, 20, 4, TILES.STONE);
+  setTile(g, 2, 22, TILES.SPAWN);
+  setTile(g, 5, 22, TILES.SIGN);
+  c.signs['5,22'] = 'Watch your footing on the ice! Grab the Space Jump Boots up on the ridge.';
+  setTile(g, 10, 19, TILES.QUESTION);
+  setTile(g, 11, 19, TILES.ICE);
+  setTile(g, 12, 19, TILES.QUESTION);
+  setTile(g, 16, 22, TILES.ENEMY_WALKER);
+
+  // Slippery stepping glaciers over spike canyon
+  fillRect(g, 20, 26, 22, 2, TILES.STONE);
+  fillRect(g, 20, 25, 22, 1, TILES.SPIKE);
+  fillRect(g, 23, 22, 6, 1, TILES.ICE);
+  fillRect(g, 32, 20, 7, 1, TILES.ICE);
+  setTile(g, 35, 19, TILES.ENEMY_EDGE);
+  for (let x = 24; x <= 27; x++) setTile(g, x, 20, TILES.COIN);
+
+  // Mid glacier with spring to upper Space Jump ridge
+  fillRect(g, 42, 21, 22, 1, TILES.ICE);
+  fillRect(g, 42, 22, 22, 6, TILES.STONE);
+  setTile(g, 45, 20, TILES.CHECKPOINT);
+  setTile(g, 50, 20, TILES.SPRING);
+  fillRect(g, 47, 13, 13, 1, TILES.PLATFORM);
+  setTile(g, 53, 12, TILES.POWER_DOUBLEJUMP);
+  for (let x = 49; x <= 57; x += 2) setTile(g, x, 10, TILES.COIN);
+  setTile(g, 58, 20, TILES.ENEMY_HOPPER);
+
+  // Crumbling icicle bridge + safe stone pillars
+  fillRect(g, 64, 26, 24, 2, TILES.STONE);
+  fillRect(g, 64, 25, 24, 1, TILES.SPIKE);
+  setTile(g, 67, 20, TILES.CRUMBLE);
+  setTile(g, 68, 20, TILES.CRUMBLE);
+  setTile(g, 69, 20, TILES.CRUMBLE);
+  fillRect(g, 73, 19, 4, 1, TILES.ICE);
+  setTile(g, 75, 17, TILES.COIN);
+  setTile(g, 79, 18, TILES.CRUMBLE);
+  setTile(g, 80, 18, TILES.CRUMBLE);
+  setTile(g, 81, 18, TILES.CRUMBLE);
+  setTile(g, 84, 17, TILES.CRUMBLE);
+  setTile(g, 85, 17, TILES.CRUMBLE);
+
+  // Upper ski chalet + Moving Gondola over deep chasm
+  fillRect(g, 88, 18, 16, 1, TILES.ICE);
+  fillRect(g, 88, 19, 16, 9, TILES.STONE);
+  setTile(g, 91, 17, TILES.CHECKPOINT);
+  setTile(g, 95, 17, TILES.HEART);
+  setTile(g, 99, 17, TILES.POWER_DASH);
+  setTile(g, 106, 17, TILES.MOVING_PLATFORM);
+  c.platforms['106,17'] = { endC: 118, endR: 13, speed: 52 };
+  setTile(g, 112, 11, TILES.ENEMY_FLYER);
+  for (let x = 109; x <= 116; x += 2) setTile(g, x, 12, TILES.COIN);
+
+  // High alpine dash cliffs + ladder ascent to summit
+  fillRect(g, 122, 14, 12, 1, TILES.ICE);
+  fillRect(g, 122, 15, 12, 13, TILES.STONE);
+  setTile(g, 127, 13, TILES.ENEMY_EDGE);
+  setTile(g, 131, 13, TILES.SPRING);
+
+  fillRect(g, 136, 9, 8, 1, TILES.PLATFORM);
+  setTile(g, 139, 8, TILES.ENEMY_CHASER);
+  for (let x = 137; x <= 142; x++) setTile(g, x, 7, TILES.COIN);
+
+  // Summit peak sanctuary
+  fillRect(g, 145, 12, 15, 1, TILES.ICE);
+  fillRect(g, 145, 13, 15, 15, TILES.STONE);
+  for (let r = 12; r <= 18; r++) setTile(g, 144, r, TILES.LADDER);
+  fillRect(g, 141, 19, 5, 1, TILES.STONE);
+  setTile(g, 154, 11, TILES.GOAL);
+
+  return {
+    title: 'Frostbite Peak',
+    rooms: [
+      { id: 'room_1', name: '1: Glacial Ridge', theme: 'crateria', cols, rows, grid: g, contraptions: c },
+    ],
+  };
+}
+
+/**
+ * Starter 8: "Starfleet Hangar" — 2-Room Sci-Fi Metroid Combat & Reactor Boss!
+ */
+export function buildStarfleetHangarLevel() {
+  // === Room 1: Docking Bay (136×24) ===
+  const cols1 = 136;
+  const rows1 = 24;
+  const g1 = makeEmptyGrid(cols1, rows1);
+  const c1 = createEmptyContraptions();
+
+  // Ceiling & floor framing
+  fillRect(g1, 0, 0, cols1, 2, TILES.STONE);
+  fillRect(g1, 0, 21, 38, 3, TILES.STONE);
+  setTile(g1, 3, 20, TILES.SPAWN);
+  setTile(g1, 6, 20, TILES.SIGN);
+  c1.signs['6,20'] = 'Arm Cannon online! Blast cracked bulkheads & turrets to reach the Reactor Warp.';
+  setTile(g1, 10, 20, TILES.POWER_BLASTER);
+
+  // First cracked bulkhead + turret hallway
+  fillRect(g1, 18, 2, 2, 15, TILES.STONE);
+  fillRect(g1, 18, 17, 2, 4, TILES.CRACKED);
+  setTile(g1, 26, 20, TILES.ENEMY_WALKER);
+  fillRect(g1, 29, 16, 6, 1, TILES.PLATFORM);
+  setTile(g1, 32, 15, TILES.ENEMY_TURRET);
+  for (let x = 23; x <= 28; x += 2) setTile(g1, x, 17, TILES.COIN);
+
+  // Cargo bay chasm with moving catwalk lift
+  fillRect(g1, 38, 22, 18, 2, TILES.LAVA);
+  setTile(g1, 40, 19, TILES.MOVING_PLATFORM);
+  c1.platforms['40,19'] = { endC: 51, endR: 16, speed: 50 };
+  setTile(g1, 46, 12, TILES.ENEMY_FLYER);
+  setTile(g1, 45, 14, TILES.COIN);
+  setTile(g1, 47, 14, TILES.COIN);
+
+  // Security deck with upper switch room + blast gate
+  fillRect(g1, 56, 18, 38, 6, TILES.STONE);
+  setTile(g1, 59, 17, TILES.CHECKPOINT);
+  setTile(g1, 64, 17, TILES.ENEMY_HOPPER);
+  for (let r = 10; r <= 17; r++) setTile(g1, 68, r, TILES.LADDER);
+  fillRect(g1, 66, 10, 18, 1, TILES.PLATFORM);
+  setTile(g1, 74, 9, TILES.ENEMY_TURRET);
+  setTile(g1, 80, 9, TILES.SWITCH);
+  setTile(g1, 82, 9, TILES.HEART);
+
+  // Blast Gate blocking lower corridor wired to switch at 80,9
+  fillRect(g1, 86, 2, 2, 12, TILES.STONE);
+  setTile(g1, 86, 14, TILES.LOCKED_DOOR);
+  setTile(g1, 86, 15, TILES.LOCKED_DOOR);
+  setTile(g1, 86, 16, TILES.LOCKED_DOOR);
+  setTile(g1, 86, 17, TILES.LOCKED_DOOR);
+  c1.wires.push(
+    { from: '80,9', to: '86,14' },
+    { from: '80,9', to: '86,15' },
+    { from: '80,9', to: '86,16' },
+    { from: '80,9', to: '86,17' }
+  );
+
+  // Final hangar sprint + cracked vault + Warp Door to Reactor
+  fillRect(g1, 94, 20, 42, 4, TILES.STONE);
+  setTile(g1, 98, 19, TILES.ENEMY_CHASER);
+  fillRect(g1, 105, 15, 10, 1, TILES.PLATFORM);
+  for (let x = 106; x <= 113; x++) setTile(g1, x, 13, TILES.COIN);
+  setTile(g1, 110, 19, TILES.ENEMY_TURRET);
+  fillRect(g1, 118, 2, 2, 14, TILES.STONE);
+  fillRect(g1, 118, 16, 2, 4, TILES.CRACKED);
+  setTile(g1, 125, 19, TILES.CHECKPOINT);
+  setTile(g1, 129, 19, TILES.WARP_DOOR);
+  c1.warps['129,19'] = { targetRoom: 1 };
+
+  // === Room 2: Reactor Core Boss Arena (96×24) ===
+  const cols2 = 96;
+  const rows2 = 24;
+  const g2 = makeEmptyGrid(cols2, rows2);
+  const c2 = createEmptyContraptions();
+
+  fillRect(g2, 0, 0, cols2, 2, TILES.STONE);
+  fillRect(g2, 0, 20, cols2, 4, TILES.STONE);
+  fillRect(g2, 0, 2, 2, 18, TILES.STONE);
+  fillRect(g2, cols2 - 2, 2, 2, 18, TILES.STONE);
+
+  setTile(g2, 5, 19, TILES.SPAWN);
+  setTile(g2, 9, 19, TILES.POWER_BLASTER);
+  setTile(g2, 12, 19, TILES.POWER_DOUBLEJUMP);
+  setTile(g2, 15, 19, TILES.HEART);
+  setTile(g2, 18, 19, TILES.SIGN);
+  c2.signs['18,19'] = 'Reactor Boss ahead! Use the catwalks and blast or stomp to clear the core!';
+
+  // Multi-tier catwalks in boss chamber
+  fillRect(g2, 28, 15, 10, 1, TILES.PLATFORM);
+  fillRect(g2, 44, 12, 12, 1, TILES.PLATFORM);
+  fillRect(g2, 62, 15, 10, 1, TILES.PLATFORM);
+  setTile(g2, 33, 19, TILES.SPRING);
+  setTile(g2, 67, 19, TILES.SPRING);
+  for (let x = 46; x <= 54; x += 2) setTile(g2, x, 10, TILES.COIN);
+  setTile(g2, 50, 19, TILES.ENEMY_BOSS);
+
+  // Escape bay & Goal
+  setTile(g2, 84, 19, TILES.HEART);
+  setTile(g2, 88, 19, TILES.GOAL);
+
+  return {
+    title: 'Starfleet Hangar',
+    rooms: [
+      { id: 'room_1', name: '1: Docking Bay', theme: 'cavern', cols: cols1, rows: rows1, grid: g1, contraptions: c1 },
+      { id: 'room_2', name: '2: Reactor Core', theme: 'castle', cols: cols2, rows: rows2, grid: g2, contraptions: c2 },
+    ],
+  };
+}
+
+/**
+ * Starter 9: "Cape Cloud Vault" — 184×30 SNES Cape Feather Sky Playground!
+ * Dual-route design: soar across coin-filled cloud decks OR run/spring the lower islands!
+ */
+export function buildCapeCloudVaultLevel() {
+  const cols = 184;
+  const rows = 30;
+  const g = makeEmptyGrid(cols, rows);
+  const c = createEmptyContraptions();
+
+  // Long takeoff runway with immediate Cape Feather
+  fillRect(g, 0, 24, 30, 1, TILES.GRASS);
+  fillRect(g, 0, 25, 30, 5, TILES.DIRT);
+  setTile(g, 2, 23, TILES.SPAWN);
+  setTile(g, 5, 23, TILES.SIGN);
+  c.signs['5,23'] = 'Sprint + Jump to SOAR with the Cape! Hold Jump to glide, pull back to swoop!';
+  setTile(g, 9, 23, TILES.POWER_CAPE);
+  setTile(g, 15, 20, TILES.QUESTION);
+  setTile(g, 16, 20, TILES.BRICK);
+  setTile(g, 17, 20, TILES.QUESTION);
+  setTile(g, 27, 23, TILES.SPRING);
+
+  // High sky cloud decks (rows 9–13) with giant coin arcs for Cape soaring
+  fillRect(g, 34, 13, 14, 1, TILES.PLATFORM);
+  for (let x = 36; x <= 46; x += 2) setTile(g, x, 11, TILES.COIN);
+  fillRect(g, 56, 10, 16, 1, TILES.PLATFORM);
+  for (let x = 58; x <= 70; x += 2) setTile(g, x, 8, TILES.COIN);
+  setTile(g, 64, 9, TILES.HEART);
+  fillRect(g, 82, 12, 14, 1, TILES.PLATFORM);
+  for (let x = 84; x <= 94; x += 2) setTile(g, x, 10, TILES.COIN);
+  fillRect(g, 110, 9, 18, 1, TILES.PLATFORM);
+  for (let x = 112; x <= 126; x += 2) setTile(g, x, 7, TILES.COIN);
+  fillRect(g, 138, 11, 14, 1, TILES.PLATFORM);
+  for (let x = 140; x <= 150; x += 2) setTile(g, x, 9, TILES.COIN);
+
+  // Classic lower islands so players can always recover or climb back up
+  fillRect(g, 35, 24, 16, 1, TILES.GRASS);
+  fillRect(g, 35, 25, 16, 5, TILES.DIRT);
+  setTile(g, 41, 23, TILES.ENEMY_WALKER);
+  setTile(g, 48, 23, TILES.SPRING);
+
+  fillRect(g, 56, 23, 18, 1, TILES.GRASS);
+  fillRect(g, 56, 24, 18, 6, TILES.DIRT);
+  setTile(g, 59, 22, TILES.CHECKPOINT);
+  setTile(g, 64, 22, TILES.POWER_CAPE);
+  setTile(g, 69, 22, TILES.ENEMY_EDGE);
+  setTile(g, 72, 22, TILES.SPRING);
+
+  // Mid moving cloud bridge
+  setTile(g, 78, 22, TILES.MOVING_PLATFORM);
+  c.platforms['78,22'] = { endC: 90, endR: 19, speed: 52 };
+  setTile(g, 84, 18, TILES.ENEMY_FLYER);
+
+  // Mid runway island #2
+  fillRect(g, 94, 23, 24, 1, TILES.GRASS);
+  fillRect(g, 94, 24, 24, 6, TILES.DIRT);
+  setTile(g, 97, 22, TILES.CHECKPOINT);
+  setTile(g, 102, 22, TILES.ENEMY_WALKER);
+  setTile(g, 107, 19, TILES.BRICK);
+  setTile(g, 108, 19, TILES.QUESTION);
+  setTile(g, 109, 19, TILES.BRICK);
+  setTile(g, 114, 22, TILES.SPRING);
+
+  // Stepping sky pillars + bounce springs
+  fillRect(g, 123, 22, 8, 1, TILES.GRASS);
+  fillRect(g, 123, 23, 8, 7, TILES.DIRT);
+  setTile(g, 127, 21, TILES.ENEMY_HOPPER);
+
+  fillRect(g, 136, 20, 10, 1, TILES.GRASS);
+  fillRect(g, 136, 21, 10, 9, TILES.DIRT);
+  setTile(g, 141, 19, TILES.POWER_DOUBLEJUMP);
+  setTile(g, 144, 19, TILES.SPRING);
+
+  setTile(g, 150, 19, TILES.MOVING_PLATFORM);
+  c.platforms['150,19'] = { endC: 160, endR: 19, speed: 50 };
+
+  // Cloud Vault Castle Finale
+  fillRect(g, 164, 21, 20, 1, TILES.GRASS);
+  fillRect(g, 164, 22, 20, 8, TILES.DIRT);
+  fillRect(g, 168, 17, 7, 1, TILES.BRICK);
+  for (let x = 169; x <= 173; x++) setTile(g, x, 15, TILES.COIN);
+  setTile(g, 178, 20, TILES.GOAL);
+
+  return {
+    title: 'Cape Cloud Vault',
+    rooms: [
+      { id: 'room_1', name: '1: Sky Runway', theme: 'overworld', cols, rows, grid: g, contraptions: c },
+    ],
+  };
+}
+
+/**
+ * Starter 10: "Clockwork Citadel" — 156×26 Contraption, Switch & Key Heist Castle!
+ */
+export function buildClockworkCitadelLevel() {
+  const cols = 156;
+  const rows = 26;
+  const g = makeEmptyGrid(cols, rows);
+  const c = createEmptyContraptions();
+
+  // Castle ceiling & starting battlement
+  fillRect(g, 0, 0, cols, 2, TILES.STONE);
+  fillRect(g, 0, 21, 20, 5, TILES.STONE);
+  setTile(g, 2, 20, TILES.SPAWN);
+  setTile(g, 5, 20, TILES.SIGN);
+  c.signs['5,20'] = 'Hit the Switch in the Clockwork Shaft to unlock the Gold Key, then escape!';
+  setTile(g, 12, 20, TILES.ENEMY_WALKER);
+  setTile(g, 16, 17, TILES.QUESTION);
+  setTile(g, 17, 17, TILES.BRICK);
+
+  // Magma crumble bridge gauntlet
+  fillRect(g, 20, 24, 24, 2, TILES.LAVA);
+  setTile(g, 23, 20, TILES.CRUMBLE);
+  setTile(g, 24, 20, TILES.CRUMBLE);
+  setTile(g, 25, 20, TILES.CRUMBLE);
+  fillRect(g, 29, 20, 4, 4, TILES.STONE);
+  setTile(g, 31, 19, TILES.COIN);
+  setTile(g, 35, 19, TILES.CRUMBLE);
+  setTile(g, 36, 19, TILES.CRUMBLE);
+  setTile(g, 37, 19, TILES.CRUMBLE);
+  setTile(g, 40, 18, TILES.CRUMBLE);
+  setTile(g, 41, 18, TILES.CRUMBLE);
+
+  // Clockwork Lift Shaft + Wired Switch & Gold Key Vault
+  fillRect(g, 44, 20, 40, 6, TILES.STONE);
+  setTile(g, 47, 19, TILES.CHECKPOINT);
+  setTile(g, 52, 19, TILES.ENEMY_EDGE);
+
+  // Vertical clockwork elevator + ladder backup up to Switch & Key Vault
+  setTile(g, 56, 18, TILES.MOVING_PLATFORM);
+  c.platforms['56,18'] = { endC: 56, endR: 10, speed: 46 };
+  for (let r = 10; r <= 19; r++) setTile(g, 60, r, TILES.LADDER);
+
+  // Upper Switch ledge (left) and Vault chamber (right)
+  fillRect(g, 48, 10, 14, 1, TILES.PLATFORM);
+  setTile(g, 51, 9, TILES.SWITCH);
+  setTile(g, 54, 9, TILES.COIN);
+
+  fillRect(g, 64, 10, 18, 1, TILES.STONE);
+  fillRect(g, 64, 2, 1, 5, TILES.STONE);
+  setTile(g, 64, 7, TILES.LOCKED_DOOR);
+  setTile(g, 64, 8, TILES.LOCKED_DOOR);
+  setTile(g, 64, 9, TILES.LOCKED_DOOR);
+  c.wires.push(
+    { from: '51,9', to: '64,7' },
+    { from: '51,9', to: '64,8' },
+    { from: '51,9', to: '64,9' }
+  );
+  setTile(g, 69, 9, TILES.KEY);
+  setTile(g, 73, 9, TILES.POWER_BLASTER);
+  setTile(g, 77, 9, TILES.HEART);
+  for (let x = 67; x <= 79; x += 3) setTile(g, x, 7, TILES.COIN);
+
+  // Magma Gondola crossing with Plasma Turret & Flyer
+  fillRect(g, 84, 24, 30, 2, TILES.LAVA);
+  setTile(g, 87, 19, TILES.MOVING_PLATFORM);
+  c.platforms['87,19'] = { endC: 98, endR: 16, speed: 50 };
+  fillRect(g, 100, 18, 6, 6, TILES.STONE);
+  setTile(g, 103, 17, TILES.ENEMY_TURRET);
+  setTile(g, 108, 17, TILES.MOVING_PLATFORM);
+  c.platforms['108,17'] = { endC: 113, endR: 19, speed: 46 };
+  setTile(g, 95, 12, TILES.ENEMY_FLYER);
+
+  // Final Keep, Key Door & Throne Room Goal
+  fillRect(g, 114, 20, 42, 6, TILES.STONE);
+  setTile(g, 117, 19, TILES.CHECKPOINT);
+  setTile(g, 123, 19, TILES.ENEMY_HOPPER);
+  fillRect(g, 130, 2, 2, 15, TILES.STONE);
+  setTile(g, 130, 17, TILES.KEY_DOOR);
+  setTile(g, 130, 18, TILES.KEY_DOOR);
+  setTile(g, 130, 19, TILES.KEY_DOOR);
+  setTile(g, 138, 19, TILES.ENEMY_EDGE);
+  fillRect(g, 141, 15, 6, 1, TILES.PLATFORM);
+  for (let x = 142; x <= 145; x++) setTile(g, x, 13, TILES.COIN);
+  setTile(g, 149, 19, TILES.GOAL);
+
+  return {
+    title: 'Clockwork Citadel',
+    rooms: [
+      { id: 'room_1', name: '1: Citadel Keep', theme: 'castle', cols, rows, grid: g, contraptions: c },
+    ],
+  };
+}
+
+/**
+ * Starter 11: Blank Canvas (120×24) with clean floor + spawn + goal ready to paint
  */
 export function buildBlankLevel() {
   const room = createBlankRoom('1: Main Room', 'overworld');
@@ -757,6 +1142,10 @@ export function getTemplateLevel(id) {
     case 'fortress': return buildVolcanoFortressLevel();
     case 'cavern': return buildCavernLevel();
     case 'skyrun': return buildSkyRunLevel();
+    case 'frostpeak': return buildFrostPeakLevel();
+    case 'starfleet': return buildStarfleetHangarLevel();
+    case 'cloudvault': return buildCapeCloudVaultLevel();
+    case 'clockwork': return buildClockworkCitadelLevel();
     case 'blank': return buildBlankLevel();
     case 'crateria':
     default: return buildCrateriaLevel();

@@ -67,8 +67,8 @@ test('round-trips expanded 2-room Crateria Kingdom (120×22 + 84×22) compactly 
   assert.deepEqual(project.sounds, orig.sounds);
 });
 
-test('round-trips big premade levels (Mario Marathon 200×22, Brinstar Tower 80×48, Volcano Fortress 140×28) compactly', async () => {
-  for (const id of ['marathon', 'brinstar', 'fortress']) {
+test('round-trips big premade levels (Marathon, Brinstar, Fortress, Frostbite, Starfleet, Cloud Vault, Clockwork) compactly', async () => {
+  for (const id of ['marathon', 'brinstar', 'fortress', 'frostpeak', 'starfleet', 'cloudvault', 'clockwork']) {
     const orig = createNewProject(id);
     const { hash, stats } = await encodeSharedGame(orig);
     assert.ok(hash.startsWith(SHARE_HASH_PREFIX_V2));
