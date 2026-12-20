@@ -839,9 +839,8 @@ export class PlatformerEngine {
       }
     }
 
-    const upActsAsJump = !nearLadder && !pl.onLadder;
-    const wantsJumpPress = this.input.jumpPressed || (upActsAsJump && this.input.upPressed);
-    const holdingJump = this.input.jump || (upActsAsJump && this.input.up);
+    const wantsJumpPress = this.input.jumpPressed;
+    const holdingJump = this.input.jump;
 
     if (pl.dashTimer > 0) {
       pl.dashTimer = Math.max(0, pl.dashTimer - dt);
@@ -1376,7 +1375,7 @@ export class PlatformerEngine {
           pl.coyoteTimer = 0;
           pl.jumpCuttable = false;
           pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
-          if (pl.abilities.cape && (this.input.jump || this.input.up)) {
+          if (pl.abilities.cape && this.input.jump) {
             pl.capeFlying = true;
             pl.capeGliding = true;
             pl.capeFlightEnergy = 1;
@@ -1739,7 +1738,7 @@ export class PlatformerEngine {
         if (isStomp) {
           stompedThisFrame = true;
           pl.stompGraceTimer = 0.08;
-          pl.vy = this.input.jump || this.input.up
+          pl.vy = this.input.jump
             ? -this.project.physics.jumpPower * 0.95
             : -this.project.physics.jumpPower * 0.65;
           pl.jumpCuttable = false;

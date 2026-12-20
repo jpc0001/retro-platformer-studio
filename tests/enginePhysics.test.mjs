@@ -120,3 +120,51 @@ test('moving platforms carry player horizontally, vertically rising, and vertica
     `Player feet (${eng.player.y + eng.player.h}) should stay locked to moving platform top (${plat.y})`
   );
 });
+
+test('pressing Up does NOT jump on ground, climbs ladders, and Jump button jumps normally', () => {
+  const proj = createNewProject('blank');
+  const room = proj.rooms[0];
+  for (let r = 0; r < room.rows; r++) {
+    for (let c = 0; c < room.cols; c++) {
+      room.grid[r][c] = TILES.EMPTY;
+    }
+  }
+  for (let c = 1; c <= 20; c++) {
+    room.grid[16][c] = TILES.GRASS;
+  }
+  room.grid[15][5] = TILES.SPAWN;
+  // Ladder a few tiles to the right
+  for (let r = 10; r <= 15; r++) {
+    room.grid[r][10] = TILES.LADDER;
+  }
+
+  const eng = makeEngine();
+  eng.start(proj, 0);
+  stepFrames(eng, 15);
+  assert.equal(eng.player.onGround, true);
+  const groundedY = eng.player.y;
+
+  // Pressing Up on flat ground must NOT jump!
+  eng.setKey('up', true);
+  stepFrames(eng, 15);
+  assert.equal(eng.player.onGround, true, 'Pressing Up must NOT make the player jump');
+  assert.equal(eng.player.y, groundedY, 'Player Y must stay unchanged when pressing Up off a ladder');
+  eng.setKey('up', false);
+
+  // Pressing Jump MUST jump normally!
+  eng.setKey('jump', true);
+  stepFrames(eng, 8);
+  assert.equal(eng.player.onGround, false, 'Pressing Jump should lift player off ground');
+  assert.ok(eng.player.y < groundedY - 12, 'Player should rise cleanly on Jump');
+  eng.setKey('jump', false);
+  stepFrames(eng, 60);
+  assert.equal(eng.player.onGround, true);
+
+  // Move onto ladder and verify Up still climbs ladders
+  eng.player.x = 10 * TILE_SIZE + 2;
+  const beforeClimbY = eng.player.y;
+  eng.setKey('up', true);
+  stepFrames(eng, 20);
+  assert.equal(eng.player.onLadder, true, 'Pressing Up on a ladder should still climb');
+  assert.ok(eng.player.y < beforeClimbY - 16, 'Player should climb upward on ladder');
+});
