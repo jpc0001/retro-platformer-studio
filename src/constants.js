@@ -46,6 +46,7 @@ export const TILES = {
   POWER_DOUBLEJUMP: 26,
   POWER_DASH: 27,
   WARP_DOOR: 28,
+  POWER_CAPE: 29,
   // Enemies & Boss
   ENEMY_WALKER: 30,
   ENEMY_EDGE: 31,
@@ -123,6 +124,7 @@ export const TILE_CATALOG = [
       { id: TILES.POWER_BLASTER, name: 'Arm Cannon Upgrade', sprite: 'power_blaster' },
       { id: TILES.POWER_DOUBLEJUMP, name: 'Space Jump Boots', sprite: 'power_doublejump' },
       { id: TILES.POWER_DASH, name: 'Speed Dash Core', sprite: 'power_dash' },
+      { id: TILES.POWER_CAPE, name: 'Cape Feather (SNES Flight)', sprite: 'power_cape' },
     ],
   },
   {
@@ -221,6 +223,7 @@ export const SPRITE_GROUPS = [
       { key: 'power_blaster', name: 'Arm Cannon' },
       { key: 'power_doublejump', name: 'Jump Boots' },
       { key: 'power_dash', name: 'Dash Core' },
+      { key: 'power_cape', name: 'Cape Feather' },
     ],
   },
 ];
@@ -290,23 +293,25 @@ export const PHYSICS_PRESETS = [
       doubleJump: false,
       wallJump: true,
       airDash: false,
+      cape: false,
     },
   },
   {
     id: 'classic_mario',
-    name: 'Classic NES Mario',
-    desc: 'Snappy ground run, variable jump height, classic head stomps.',
+    name: 'Classic SNES Mario',
+    desc: 'Snappy ground run, classic stomps, and SNES Cape Feather ready to fly!',
     physics: {
       runSpeed: 165,
       jumpPower: 355,
-      gravity: 1080,
-      airControl: 75,
+      gravity: 1060,
+      airControl: 80,
       maxHp: 3,
       stomp: true,
       blaster: false,
       doubleJump: false,
       wallJump: false,
       airDash: false,
+      cape: true,
     },
   },
   {
@@ -324,12 +329,13 @@ export const PHYSICS_PRESETS = [
       doubleJump: true,
       wallJump: true,
       airDash: false,
+      cape: false,
     },
   },
   {
     id: 'speedrunner',
     name: 'Hyper Runner',
-    desc: 'Fast movement, double jump, wall jump, and air dash unlocked!',
+    desc: 'Fast movement, Cape Flight, double jump, wall jump, and air dash unlocked!',
     physics: {
       runSpeed: 205,
       jumpPower: 375,
@@ -341,6 +347,7 @@ export const PHYSICS_PRESETS = [
       doubleJump: true,
       wallJump: true,
       airDash: true,
+      cape: true,
     },
   },
 ];

@@ -564,6 +564,25 @@ export function createDefaultSprites() {
       '................',
     ], { y: '#ff8c42', w: '#fff4a3', s: '#8d95a6', d: '#424756', k: '#141720' }),
 
+    power_cape: parsePixelArt([
+      '................',
+      '........kkkk....',
+      '......kkyyyyk...',
+      '.....kyywwyyyk..',
+      '....kyywwkyyyk..',
+      '...kyyywkkyyok..',
+      '...kyywkkyyook..',
+      '..kyykkkyyook...',
+      '..kyykkyyook....',
+      '..kkkyyookk.....',
+      '....kwwk........',
+      '....dddddddd....',
+      '...ddssssssdd...',
+      '..dddddddddddd..',
+      '..kkkkkkkkkkkk..',
+      '................',
+    ], { y: '#ffd23f', w: '#fff9d6', o: '#ff8c42', s: '#8d95a6', d: '#424756', k: '#141720' }),
+
     // Phase 2 Hero Animation Frames
     hero_run2: parsePixelArt([
       '...rrrrrr.......',

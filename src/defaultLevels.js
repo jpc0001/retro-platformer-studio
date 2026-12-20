@@ -230,7 +230,8 @@ export function buildMarioMarathonLevel() {
   fillRect(g, 0, 20, 30, 2, TILES.DIRT);
   setTile(g, 2, 18, TILES.SPAWN);
   setTile(g, 5, 18, TILES.SIGN);
-  c.signs['5,18'] = '200-tile Mario Marathon! Look for secret sky coins & the Gold Key!';
+  c.signs['5,18'] = 'Grab the SNES Cape Feather! Sprint + Jump to SOAR, pull back to swoop!';
+  setTile(g, 8, 18, TILES.POWER_CAPE);
 
   // Iconic ? block clusters
   setTile(g, 9, 15, TILES.QUESTION);
@@ -676,6 +677,7 @@ export function buildSkyRunLevel() {
   fillRect(g, 0, 19, 12, 1, TILES.GRASS);
   fillRect(g, 0, 20, 12, 4, TILES.DIRT);
   setTile(g, 2, 18, TILES.SPAWN);
+  setTile(g, 9, 18, TILES.POWER_CAPE);
   setTile(g, 6, 15, TILES.QUESTION);
   setTile(g, 7, 15, TILES.BRICK);
   setTile(g, 8, 15, TILES.QUESTION);

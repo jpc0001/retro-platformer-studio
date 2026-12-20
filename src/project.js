@@ -890,6 +890,7 @@ export class ProjectStore {
       doubleJump: rawPhys.doubleJump === undefined ? base.physics.doubleJump : Boolean(rawPhys.doubleJump),
       wallJump: rawPhys.wallJump === undefined ? base.physics.wallJump : Boolean(rawPhys.wallJump),
       airDash: rawPhys.airDash === undefined ? base.physics.airDash : Boolean(rawPhys.airDash),
+      cape: rawPhys.cape === undefined ? base.physics.cape : Boolean(rawPhys.cape),
     };
 
     const rawEnemyCfg = parsed.enemyConfig && typeof parsed.enemyConfig === 'object' ? parsed.enemyConfig : {};

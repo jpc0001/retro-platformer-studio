@@ -201,6 +201,12 @@ export class TouchGamepad {
     };
 
     toggleBtn(this.actionBtns.shoot, Boolean(abilities?.blaster));
-    toggleBtn(this.actionBtns.dash, Boolean(abilities?.airDash));
+    const hasDash = Boolean(abilities?.airDash);
+    const hasCape = Boolean(abilities?.cape);
+    if (this.actionBtns.dash) {
+      this.actionBtns.dash.textContent = hasDash ? 'DASH' : 'SPIN';
+      this.actionBtns.dash.setAttribute('aria-label', hasDash ? 'Air Dash' : 'Cape Spin');
+    }
+    toggleBtn(this.actionBtns.dash, hasDash || hasCape);
   }
 }
