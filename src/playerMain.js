@@ -390,8 +390,8 @@ async function playCatalogItem(item) {
   }
   if (item.source === 'saved') {
     try {
-      const decoded = await decodeSharedHash(item.payload);
-      const patched = applyLevelKvOverrides(decoded, item.kvEntries || []);
+      const { project: decodedProject } = await decodeSharedHash(item.payload);
+      const patched = applyLevelKvOverrides(decodedProject, item.kvEntries || []);
       launchProject(patched.project, {
         key: item.key,
         code: item.code,
@@ -442,8 +442,8 @@ async function playCloudCode(rawCode, knownKey = '') {
   } catch (err) {
     const cached = readOfflineCache().find((c) => c.code === code);
     if (cached) {
-      const decoded = await decodeSharedHash(cached.payload);
-      const patched = applyLevelKvOverrides(decoded, cached.kvEntries || []);
+      const { project: decodedProject } = await decodeSharedHash(cached.payload);
+      const patched = applyLevelKvOverrides(decodedProject, cached.kvEntries || []);
       showToast(`Offline mode: loaded cached ${code}`);
       launchProject(patched.project, {
         key: `saved:${cached.code}`,

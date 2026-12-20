@@ -125,8 +125,8 @@ export class TouchGamepad {
       if (dx < -horizThresh) next.left = true;
       else if (dx > horizThresh) next.right = true;
 
-      if (dy < -vertThresh && Math.abs(dy) >= Math.abs(dx) * 0.55) next.up = true;
-      else if (dy > vertThresh && Math.abs(dy) >= Math.abs(dx) * 0.55) next.down = true;
+      if (dy < -vertThresh && Math.abs(dy) >= Math.abs(dx) * 0.65) next.up = true;
+      else if (dy > vertThresh && Math.abs(dy) >= Math.abs(dx) * 0.9) next.down = true;
 
       // Ensure cardinal taps near center-edge always register the dominant axis
       if (!next.left && !next.right && !next.up && !next.down) {

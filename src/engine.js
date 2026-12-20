@@ -676,14 +676,17 @@ export class PlatformerEngine {
     pl.squashX += (1 - pl.squashX) * Math.min(1, dt * 16);
     pl.squashY += (1 - pl.squashY) * Math.min(1, dt * 16);
 
-    // Carry player if riding a Moving Platform
-    if (pl.onGround && pl.vy >= 0) {
+    // Carry player if riding a Moving Platform (use previous platform pose so fast horizontal/vertical motion never drops the hero)
+    if (pl.onGround && pl.vy >= 0 && pl.dropThroughTimer <= 0) {
       for (const plat of this.movingPlatforms) {
-        const horizOverlap = pl.x + pl.w > plat.x + 1 && pl.x < plat.x + plat.w - 1;
-        const onTop = Math.abs(pl.y + pl.h - (plat.y - plat.dy)) <= 3.5;
+        const prevPlatX = plat.x - plat.dx;
+        const prevPlatY = plat.y - plat.dy;
+        const horizOverlap = pl.x + pl.w > prevPlatX + 1 && pl.x < prevPlatX + plat.w - 1;
+        const onTop = Math.abs(pl.y + pl.h - prevPlatY) <= 4;
         if (horizOverlap && onTop) {
           pl.x += plat.dx;
-          pl.y += plat.dy;
+          pl.y = plat.y - pl.h;
+          this.resolvePlayerX(pl);
           break;
         }
       }
@@ -719,8 +722,8 @@ export class PlatformerEngine {
       pl.onLadder = false;
     }
 
-    // One-way platform drop-through tap window
-    if (this.input.downPressed && pl.onGround && !pl.onLadder) {
+    // One-way platform drop-through (deliberate pure-down tap only — never drops while running sideways on touch D-pad!)
+    if (this.input.downPressed && !this.input.left && !this.input.right && pl.onGround && !pl.onLadder) {
       const botR = Math.floor((pl.y + pl.h + 1) / TILE_SIZE);
       const leftC = Math.floor((pl.x + 0.5) / TILE_SIZE);
       const rightC = Math.floor((pl.x + pl.w - 0.5) / TILE_SIZE);
@@ -735,14 +738,14 @@ export class PlatformerEngine {
       if (!standingOnlyOneWay) {
         // Also allow dropping through moving platforms
         for (const plat of this.movingPlatforms) {
-          if (pl.x + pl.w > plat.x && pl.x < plat.x + plat.w && Math.abs(pl.y + pl.h - plat.y) <= 3) {
+          if (pl.x + pl.w > plat.x && pl.x < plat.x + plat.w && Math.abs(pl.y + pl.h - plat.y) <= 4) {
             standingOnlyOneWay = true;
             break;
           }
         }
       }
       if (standingOnlyOneWay) {
-        pl.dropThroughTimer = 0.18;
+        pl.dropThroughTimer = 0.2;
         pl.onGround = false;
         pl.y += 2;
       }
@@ -1113,42 +1116,53 @@ export class PlatformerEngine {
     const rightC = Math.floor((pl.x + pl.w - 0.5) / TILE_SIZE);
 
     if (pl.vy >= 0) {
-      const botR = Math.floor((pl.y + pl.h) / TILE_SIZE);
+      const newBottom = pl.y + pl.h;
+      const startR = Math.max(0, Math.floor((prevBottom - 0.01) / TILE_SIZE));
+      const endR = Math.floor((newBottom + 0.05) / TILE_SIZE);
       let landed = false;
-      for (let c = leftC; c <= rightC; c++) {
-        const t = this.tileAt(c, botR);
-        const tileTop = botR * TILE_SIZE;
-        const solid = this.isSolidTileAt(c, botR);
-        const hitOneWay =
-          ONEWAY_TILES.has(t) &&
-          prevBottom <= tileTop + 3 &&
-          !this.input.down &&
-          pl.dropThroughTimer <= 0;
-        if (solid || hitOneWay) {
-          if (!landed) {
-            pl.y = tileTop - pl.h;
-            pl.vy = 0;
-            pl.onGround = true;
-            landed = true;
-          }
-          if (t === TILES.ICE) pl.onIce = true;
-          if (t === TILES.CRUMBLE) {
-            const ckey = `${c},${botR}`;
-            if (!this.crumbleStates.has(ckey)) {
-              this.crumbleStates.set(ckey, { state: 'shaking', timer: 0.45 });
+
+      for (let r = startR; r <= endR; r++) {
+        const tileTop = r * TILE_SIZE;
+        if (newBottom < tileTop - 0.05) continue;
+
+        for (let c = leftC; c <= rightC; c++) {
+          const t = this.tileAt(c, r);
+          const solid = this.isSolidTileAt(c, r);
+          const hitOneWay =
+            ONEWAY_TILES.has(t) &&
+            pl.dropThroughTimer <= 0 &&
+            prevBottom <= tileTop + 4;
+
+          if (solid || hitOneWay) {
+            if (!landed) {
+              pl.y = tileTop - pl.h;
+              pl.vy = 0;
+              pl.onGround = true;
+              landed = true;
+            }
+            if (t === TILES.ICE) pl.onIce = true;
+            if (t === TILES.CRUMBLE) {
+              const ckey = `${c},${r}`;
+              if (!this.crumbleStates.has(ckey)) {
+                this.crumbleStates.set(ckey, { state: 'shaking', timer: 0.45 });
+              }
             }
           }
         }
+        if (landed) break;
       }
 
-      // Check landing on Moving Platforms
-      if (!landed && !this.input.down && pl.dropThroughTimer <= 0) {
+      // Check landing on Moving Platforms (swept against both prevPlatY and plat.y so fast rising & descending platforms never tunnel!)
+      if (!landed && pl.dropThroughTimer <= 0) {
         for (const plat of this.movingPlatforms) {
+          const prevPlatY = plat.y - plat.dy;
           const horizOverlap = pl.x + pl.w > plat.x + 1 && pl.x < plat.x + plat.w - 1;
-          if (horizOverlap && prevBottom <= plat.y + 4 && pl.y + pl.h >= plat.y) {
+          const maxTop = Math.max(prevPlatY, plat.y);
+          if (horizOverlap && prevBottom <= maxTop + 4 && newBottom >= plat.y - 0.5) {
             pl.y = plat.y - pl.h;
             pl.vy = 0;
             pl.onGround = true;
+            landed = true;
             break;
           }
         }
