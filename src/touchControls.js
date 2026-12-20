@@ -13,6 +13,55 @@ export function triggerHaptic(pattern = 10) {
   }
 }
 
+export function isEditableTextTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = String(target.tagName || '').toUpperCase();
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const type = String(target.type || 'text').toLowerCase();
+    return type === 'text' || type === 'search' || type === 'number' || type === 'url' || type === 'email';
+  }
+  return false;
+}
+
+/**
+ * Prevents accidental browser text selection, drag ghosts, and long-press menus
+ * on web controls and gameplay surfaces while keeping text inputs editable.
+ */
+export function installNoSelectGuard(doc = typeof document !== 'undefined' ? document : null) {
+  if (!doc || typeof doc.addEventListener !== 'function') return () => {};
+
+  const onSelectStart = (e) => {
+    if (!isEditableTextTarget(e.target)) {
+      e.preventDefault();
+    }
+  };
+  const onDragStart = (e) => {
+    if (!isEditableTextTarget(e.target)) {
+      e.preventDefault();
+    }
+  };
+  const onContextMenu = (e) => {
+    const target = e.target;
+    if (isEditableTextTarget(target)) return;
+    if (target && typeof target.closest === 'function') {
+      if (target.closest('canvas, .touch-controls, .play-view, .studio-shell.handheld-playing, .handheld-btn, .handheld-pill-btn')) {
+        e.preventDefault();
+      }
+    }
+  };
+
+  doc.addEventListener('selectstart', onSelectStart);
+  doc.addEventListener('dragstart', onDragStart);
+  doc.addEventListener('contextmenu', onContextMenu);
+
+  return () => {
+    doc.removeEventListener('selectstart', onSelectStart);
+    doc.removeEventListener('dragstart', onDragStart);
+    doc.removeEventListener('contextmenu', onContextMenu);
+  };
+}
+
 /**
  * Pure virtual D-pad / thumbstick resolver with a generous center dead zone,
  * hysteresis to prevent edge-chatter, and clean horizontal/vertical cones.
@@ -80,11 +129,26 @@ export class TouchGamepad {
   }
 
   bindEvents() {
-    this.rootEl.addEventListener('contextmenu', (e) => e.preventDefault());
+    const blockEvent = (e) => e.preventDefault();
+    this.rootEl.addEventListener('contextmenu', blockEvent);
+    this.rootEl.addEventListener('selectstart', blockEvent);
+    this.rootEl.addEventListener('dragstart', blockEvent);
+
+    const clearBrowserSelection = () => {
+      try {
+        const sel = typeof window !== 'undefined' && window.getSelection ? window.getSelection() : null;
+        if (sel && sel.rangeCount > 0) sel.removeAllRanges();
+      } catch {
+        // ignore
+      }
+    };
 
     if (this.dpadEl) {
+      // Non-passive touchstart preventDefault prevents iOS Safari & Chrome long-press selection/loupe
+      this.dpadEl.addEventListener('touchstart', blockEvent, { passive: false });
       this.dpadEl.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        clearBrowserSelection();
         this.onFirstTouch();
         if (this.dpadPointerId !== null) return;
         this.dpadPointerId = e.pointerId;
@@ -114,8 +178,10 @@ export class TouchGamepad {
     for (const [action, btn] of Object.entries(this.actionBtns)) {
       if (!btn) continue;
 
+      btn.addEventListener('touchstart', blockEvent, { passive: false });
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        clearBrowserSelection();
         this.onFirstTouch();
         try {
           btn.setPointerCapture(e.pointerId);

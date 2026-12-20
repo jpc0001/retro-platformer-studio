@@ -4,6 +4,8 @@ import {
   computeDpadDirections,
   DPAD_DEADZONE_ENTER,
   DPAD_DEADZONE_EXIT,
+  isEditableTextTarget,
+  installNoSelectGuard,
 } from '../src/touchControls.js';
 
 test('virtual D-pad stays completely neutral inside the center dead zone', () => {
@@ -66,4 +68,37 @@ test('virtual D-pad registers intentional Up and Down pushes for ladders and dro
     computeDpadDirections(-5, 48, radius, null),
     { left: false, right: false, up: false, down: true }
   );
+});
+
+test('installNoSelectGuard blocks selectstart/dragstart on UI controls while keeping text inputs editable', () => {
+  const listeners = new Map();
+  const mockDoc = {
+    addEventListener(name, fn) {
+      listeners.set(name, fn);
+    },
+    removeEventListener(name) {
+      listeners.delete(name);
+    },
+  };
+
+  const cleanup = installNoSelectGuard(mockDoc);
+  const dispatch = (name, target) => {
+    let prevented = false;
+    listeners.get(name)?.({ target, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+
+  // UI buttons, text spans, sliders, and canvas must be blocked from selection & drag
+  assert.equal(dispatch('selectstart', { tagName: 'BUTTON' }), true);
+  assert.equal(dispatch('selectstart', { tagName: 'SPAN' }), true);
+  assert.equal(dispatch('selectstart', { tagName: 'INPUT', type: 'range' }), true);
+  assert.equal(dispatch('dragstart', { tagName: 'CANVAS' }), true);
+
+  // Editable text inputs remain selectable for typing/editing
+  assert.equal(isEditableTextTarget({ tagName: 'INPUT', type: 'text' }), true);
+  assert.equal(isEditableTextTarget({ tagName: 'TEXTAREA' }), true);
+  assert.equal(dispatch('selectstart', { tagName: 'INPUT', type: 'text' }), false);
+  assert.equal(dispatch('selectstart', { tagName: 'TEXTAREA' }), false);
+
+  cleanup();
 });
