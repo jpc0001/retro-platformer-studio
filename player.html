@@ -24,76 +24,80 @@
             <span class="cart-dot amber"></span>
             <span class="cart-dot teal"></span>
           </span>
-          <div>
-            <h1 class="lobby-title">RETRO ARCADE PLAYER</h1>
-            <p class="lobby-subtitle">Standalone level player · Choose a course or roll a random level</p>
+          <div class="lobby-brand-text">
+            <h1 class="lobby-title">RETRO ARCADE</h1>
+            <p class="lobby-subtitle">Standalone player · Choose a course or roll a random level</p>
           </div>
         </div>
 
         <div class="lobby-header-actions">
           <button id="btn-random-level" class="play-btn random-btn" type="button" title="Jump straight into a random level">
             <span aria-hidden="true">🎲</span>
-            <span>RANDOM LEVEL</span>
+            <span class="random-btn-label">RANDOM LEVEL</span>
           </button>
-
-          <div class="lobby-code-form">
-            <input
-              id="player-code-input"
-              class="kv-input arcade-code-input"
-              type="text"
-              maxlength="24"
-              placeholder="LEVEL CODE (E.G. MARIO-7K3P)"
-              aria-label="Enter Level Code"
-            />
-            <button id="btn-player-load-code" class="action-btn accent-teal" type="button">▶ Play Code</button>
-          </div>
 
           <a id="link-open-studio" href="./" class="action-btn studio-link-btn" title="Open the Level & Pixel Art Studio">
             <span aria-hidden="true">✎</span>
-            <span>Level Studio</span>
+            <span class="studio-link-label">Studio</span>
           </a>
         </div>
       </header>
 
-      <!-- Level Selector Controls Bar -->
-      <div class="selector-toolbar" aria-label="Level Selector and Filters">
-        <div class="lobby-tabs" role="tablist" aria-label="Level Library">
-          <button class="lobby-tab-btn active" role="tab" aria-selected="true" data-lobby-tab="all">★ All Levels</button>
-          <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="cloud">☁ Cloud Arcade</button>
-          <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="builtin">🎮 Built-in Worlds</button>
-          <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="saved">⬇ Saved Offline</button>
-        </div>
+      <div class="lobby-scroll">
+        <!-- Level Selector & Code Entry Controls (scrolls smoothly on phones so cards have full room!) -->
+        <div class="selector-toolbar" aria-label="Level Selector and Filters">
+          <div class="selector-top-row">
+            <div class="lobby-tabs" role="tablist" aria-label="Level Library">
+              <button class="lobby-tab-btn active" role="tab" aria-selected="true" data-lobby-tab="all">★ All Levels</button>
+              <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="cloud">☁ Cloud Arcade</button>
+              <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="builtin">🎮 Built-in</button>
+              <button class="lobby-tab-btn" role="tab" aria-selected="false" data-lobby-tab="saved">⬇ Offline</button>
+            </div>
 
-        <div class="selector-filters">
-          <div class="selector-quick-jump">
-            <select id="level-selector-dropdown" class="console-select level-select-dropdown" aria-label="Quick level selector">
-              <option value="">Loading levels...</option>
-            </select>
-            <button id="btn-play-selected" class="action-btn accent-teal" type="button">▶ Play</button>
+            <div class="lobby-code-form">
+              <input
+                id="player-code-input"
+                class="kv-input arcade-code-input"
+                type="text"
+                maxlength="24"
+                placeholder="CODE (MARIO-7K3P)"
+                aria-label="Enter Level Code"
+              />
+              <button id="btn-player-load-code" class="action-btn accent-teal" type="button">▶ Code</button>
+            </div>
           </div>
 
-          <input
-            id="level-search-input"
-            class="kv-input level-search-input"
-            type="search"
-            maxlength="40"
-            placeholder="Search levels, codes, creators..."
-            aria-label="Search levels"
-          />
+          <div class="selector-filters">
+            <div class="selector-quick-jump">
+              <select id="level-selector-dropdown" class="console-select level-select-dropdown" aria-label="Quick level selector">
+                <option value="">Loading levels...</option>
+              </select>
+              <button id="btn-play-selected" class="action-btn accent-teal" type="button">▶ Play</button>
+            </div>
 
-          <select id="theme-filter-select" class="console-select" aria-label="Filter by world theme">
-            <option value="all">All Themes</option>
-            <option value="overworld">Overworld</option>
-            <option value="crateria">Crateria</option>
-            <option value="cavern">Cavern</option>
-            <option value="castle">Volcano</option>
-          </select>
+            <input
+              id="level-search-input"
+              class="kv-input level-search-input"
+              type="search"
+              maxlength="40"
+              placeholder="Search levels, codes, creators..."
+              aria-label="Search levels"
+            />
 
-          <button id="btn-lobby-refresh" class="small-btn lobby-refresh-btn" type="button" title="Refresh published levels">↻ Refresh</button>
+            <div class="selector-filter-end">
+              <select id="theme-filter-select" class="console-select" aria-label="Filter by world theme">
+                <option value="all">All Themes</option>
+                <option value="overworld">Overworld</option>
+                <option value="crateria">Crateria</option>
+                <option value="cavern">Cavern</option>
+                <option value="castle">Volcano</option>
+              </select>
+
+              <button id="btn-lobby-refresh" class="small-btn lobby-refresh-btn" type="button" title="Refresh published levels" aria-label="Refresh levels">↻</button>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div class="lobby-scroll">
         <p id="lobby-status" class="mono-readout storage-readout lobby-status">Loading levels...</p>
         <div id="lobby-grid" class="lobby-grid" aria-label="Playable levels"></div>
       </div>
@@ -112,11 +116,23 @@
           <select id="hud-level-select" class="console-select hud-level-select" aria-label="Switch level">
             <option value="">Switch level...</option>
           </select>
-          <button id="btn-hud-random" class="handheld-btn accent-random" type="button" title="Load a random level">🎲 Random</button>
-          <button id="btn-player-restart" class="handheld-btn" type="button" title="Restart level (R)">↻ Restart</button>
-          <button id="btn-player-touch" class="handheld-btn" type="button" aria-pressed="false" title="Toggle on-screen touch pad">Touch Pad</button>
-          <button id="btn-player-mute" class="handheld-btn" type="button" title="Toggle Sound">♪ Sound</button>
-          <button id="btn-player-back" class="handheld-btn danger" type="button" title="Back to Level Selector (Esc)">☰ Levels</button>
+          <button id="btn-hud-random" class="handheld-btn accent-random" type="button" title="Load a random level">
+            <span aria-hidden="true">🎲</span>
+            <span class="hud-btn-text">Random</span>
+          </button>
+          <button id="btn-player-restart" class="handheld-btn" type="button" title="Restart level (R)">
+            <span aria-hidden="true">↻</span>
+            <span class="hud-btn-text">Restart</span>
+          </button>
+          <button id="btn-player-touch" class="handheld-btn hud-touch-toggle" type="button" aria-pressed="false" title="Toggle on-screen touch pad">Touch Pad</button>
+          <button id="btn-player-mute" class="handheld-btn" type="button" title="Toggle Sound" aria-label="Toggle Sound">
+            <span id="btn-player-mute-icon" aria-hidden="true">♪</span>
+            <span id="btn-player-mute-text" class="hud-btn-text">Sound</span>
+          </button>
+          <button id="btn-player-back" class="handheld-btn danger" type="button" title="Back to Level Selector (Esc)">
+            <span aria-hidden="true">☰</span>
+            <span class="hud-btn-text">Levels</span>
+          </button>
         </div>
       </div>
 
@@ -124,8 +140,8 @@
         <canvas id="player-canvas" aria-label="Platformer game canvas"></canvas>
 
         <div id="player-pickup-toast" class="pickup-toast hidden" role="status" aria-live="polite">
-          <div class="pickup-toast-title" id="player-pickup-title">POWER-UP!</div>
-          <div class="pickup-toast-desc" id="player-pickup-desc">New ability unlocked</div>
+          <span class="pickup-title" id="player-pickup-title">POWER-UP!</span>
+          <span class="pickup-desc" id="player-pickup-desc">New ability unlocked</span>
         </div>
 
         <div id="player-win-overlay" class="play-overlay hidden" role="dialog" aria-modal="true">
@@ -140,30 +156,35 @@
             </div>
           </div>
         </div>
+      </div>
 
-        <!-- Sliding Multi-Touch Handheld Gamepad -->
-        <div id="player-touch-controls" class="touch-controls" aria-label="Touch Controls">
-          <div class="touch-dpad-zone" id="touch-dpad" role="group" aria-label="Directional Pad">
-            <div class="dpad-disc">
-              <div class="dpad-cross-h"></div>
-              <div class="dpad-cross-v"></div>
-              <div class="dpad-arrow up" data-dir="up" aria-hidden="true">▲</div>
-              <div class="dpad-arrow down" data-dir="down" aria-hidden="true">▼</div>
-              <div class="dpad-arrow left" data-dir="left" aria-hidden="true">◀</div>
-              <div class="dpad-arrow right" data-dir="right" aria-hidden="true">▶</div>
-              <div class="dpad-nub" id="dpad-nub" aria-hidden="true"></div>
-            </div>
+      <!-- Handheld Touch Controller (matches TouchGamepad & styles.css: floats in Landscape/Desktop, docks as Game Boy Deck in Portrait!) -->
+      <div id="player-touch-controls" class="touch-controls hidden" aria-label="Handheld game controls">
+        <div class="deck-branding" aria-hidden="true">
+          <span class="deck-speaker"><span></span><span></span><span></span><span></span></span>
+          <span class="deck-label">RETRO HANDHELD</span>
+          <span class="deck-speaker"><span></span><span></span><span></span><span></span></span>
+        </div>
+
+        <div class="touch-pad-row">
+          <!-- Continuous Sliding Cross D-Pad -->
+          <div id="touch-dpad-pad" class="sliding-dpad" role="group" aria-label="Directional Pad">
+            <div class="dpad-cross-arm dpad-v"></div>
+            <div class="dpad-cross-arm dpad-h"></div>
+            <div class="dpad-pivot"></div>
+            <span class="dpad-dir dpad-dir-up" data-dpad="up" aria-hidden="true">▲</span>
+            <span class="dpad-dir dpad-dir-left" data-dpad="left" aria-hidden="true">◀</span>
+            <span class="dpad-dir dpad-dir-down" data-dpad="down" aria-hidden="true">▼</span>
+            <span class="dpad-dir dpad-dir-right" data-dpad="right" aria-hidden="true">▶</span>
           </div>
-          <div class="touch-action-cluster" role="group" aria-label="Action Buttons">
-            <button class="touch-btn touch-secondary touch-blast hidden" data-key="shoot" type="button" aria-label="Blast">
-              <span class="touch-btn-label">BLAST</span>
-            </button>
-            <button class="touch-btn touch-secondary touch-dash hidden" data-key="dash" type="button" aria-label="Dash or Spin">
-              <span class="touch-btn-label">DASH</span>
-            </button>
-            <button class="touch-btn touch-primary touch-jump" data-key="jump" type="button" aria-label="Jump or Glide">
-              <span class="touch-btn-label">JUMP</span>
-            </button>
+
+          <!-- Ability-Aware Action Cluster -->
+          <div class="touch-actions">
+            <div class="touch-actions-secondary">
+              <button class="touch-btn action-b ability-hidden" type="button" data-action="shoot" aria-label="Fire Arm Cannon">FIRE</button>
+              <button class="touch-btn action-x ability-hidden" type="button" data-action="dash" aria-label="Dash or Cape Spin">DASH</button>
+            </div>
+            <button class="touch-btn action-a" type="button" data-action="jump" aria-label="Jump or Glide">JUMP</button>
           </div>
         </div>
       </div>
