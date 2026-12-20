@@ -24,6 +24,10 @@ const BUILTIN_TEMPLATES = [
   { id: 'fortress', label: 'Volcano Fortress (Boss Keep)' },
   { id: 'skyrun', label: 'Sky Castle Run (SNES Cape)' },
   { id: 'cavern', label: 'Metroid Cavern (Blaster)' },
+  { id: 'frostpeak', label: 'Frostbite Peak (Ice Ridge)' },
+  { id: 'starfleet', label: 'Starfleet Hangar (Blaster Boss)' },
+  { id: 'cloudvault', label: 'Cape Cloud Vault (SNES Cape)' },
+  { id: 'clockwork', label: 'Clockwork Citadel (Contraptions)' },
 ];
 
 function isAndroidApk() {

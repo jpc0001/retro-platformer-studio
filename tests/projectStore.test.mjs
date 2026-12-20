@@ -195,10 +195,10 @@ test('resizeActiveRoom expands width, sky (shifting contraptions), cave, and sup
   assert.ok(store.getActiveRoom().contraptions.signs['5,18']);
 });
 
-test('all 7 premade templates build valid, bounded rooms with Spawn and Goal', async () => {
+test('all 11 premade templates build valid, bounded rooms with Spawn and Goal', async () => {
   const { TEMPLATE_CATALOG, getTemplateLevel } = await import('../src/defaultLevels.js');
   const { TILES } = await import('../src/constants.js');
-  assert.equal(TEMPLATE_CATALOG.length, 7);
+  assert.equal(TEMPLATE_CATALOG.length, 11);
 
   for (const entry of TEMPLATE_CATALOG) {
     const tpl = getTemplateLevel(entry.id);
