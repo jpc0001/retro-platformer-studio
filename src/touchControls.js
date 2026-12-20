@@ -13,6 +13,46 @@ export function triggerHaptic(pattern = 10) {
   }
 }
 
+/**
+ * Pure virtual D-pad / thumbstick resolver with a generous center dead zone,
+ * hysteresis to prevent edge-chatter, and clean horizontal/vertical cones.
+ */
+export const DPAD_DEADZONE_ENTER = 0.34;
+export const DPAD_DEADZONE_EXIT = 0.24;
+
+export function computeDpadDirections(dx, dy, radius, prevState = null) {
+  const next = { left: false, right: false, up: false, down: false };
+  if (!Number.isFinite(radius) || radius <= 0) return next;
+
+  const dist = Math.hypot(dx, dy);
+  const hadAnyDir = Boolean(prevState && (prevState.left || prevState.right || prevState.up || prevState.down));
+  const radialDeadzone = radius * (hadAnyDir ? DPAD_DEADZONE_EXIT : DPAD_DEADZONE_ENTER);
+
+  if (dist < radialDeadzone) {
+    return next;
+  }
+
+  // Horizontal run axis with slight hysteresis so sliding thumbs stay rock-steady
+  const horizEnter = radius * 0.30;
+  const horizExit = radius * 0.22;
+  const leftThresh = prevState?.left ? horizExit : horizEnter;
+  const rightThresh = prevState?.right ? horizExit : horizEnter;
+
+  if (dx <= -leftThresh) next.left = true;
+  else if (dx >= rightThresh) next.right = true;
+
+  // Vertical axis requires a clear vertical push so running left/right never triggers accidental Up/Down
+  const vertEnter = radius * 0.42;
+  const vertExit = radius * 0.32;
+  const upThresh = prevState?.up ? vertExit : vertEnter;
+  const downThresh = prevState?.down ? vertExit : vertEnter;
+
+  if (dy <= -upThresh && Math.abs(dy) >= Math.abs(dx) * 0.95) next.up = true;
+  else if (dy >= downThresh && Math.abs(dy) >= Math.abs(dx) * 0.95) next.down = true;
+
+  return next;
+}
+
 export class TouchGamepad {
   constructor({ rootEl, onAction, onFirstTouch }) {
     this.rootEl = rootEl;
@@ -112,33 +152,8 @@ export class TouchGamepad {
     const radius = Math.min(rect.width, rect.height) / 2;
     const dx = clientX - cx;
     const dy = clientY - cy;
-    const dist = Math.hypot(dx, dy);
 
-    const deadzone = radius * 0.16;
-    const next = { left: false, right: false, up: false, down: false };
-
-    if (dist >= deadzone) {
-      // Slightly favor horizontal run precision so running left/right doesn't accidentally drop through ledges
-      const horizThresh = radius * 0.22;
-      const vertThresh = radius * 0.34;
-
-      if (dx < -horizThresh) next.left = true;
-      else if (dx > horizThresh) next.right = true;
-
-      if (dy < -vertThresh && Math.abs(dy) >= Math.abs(dx) * 0.65) next.up = true;
-      else if (dy > vertThresh && Math.abs(dy) >= Math.abs(dx) * 0.9) next.down = true;
-
-      // Ensure cardinal taps near center-edge always register the dominant axis
-      if (!next.left && !next.right && !next.up && !next.down) {
-        if (Math.abs(dx) >= Math.abs(dy)) {
-          if (dx < 0) next.left = true;
-          else next.right = true;
-        } else {
-          if (dy < 0) next.up = true;
-          else next.down = true;
-        }
-      }
-    }
+    const next = computeDpadDirections(dx, dy, radius, this.dpadState);
 
     let anyNewlyPressed = false;
     for (const dir of ['left', 'right', 'up', 'down']) {
