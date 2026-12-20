@@ -7,6 +7,8 @@ rules_version = '2';
 //     theme: string (required, enum: overworld | crateria | cavern | castle),
 //     roomCount: int (required, 1..8),
 //     payload: string (required, 10..16000 chars, ^#play=v[12][.][A-Za-z0-9_-]+$),
+//     clearHash: string (required, 64 lowercase hex chars, ^[0-9a-f]{64}$ — verified Clear Check SHA-256),
+//     clearTimeMs: int (required, 100..3600000 — verified completion time in milliseconds),
 //     isPublic: bool (required),
 //     ownerId: string (required, immutable, 1..128 chars, == request.auth.uid on create),
 //     ownerName: string (required, 1..40 chars),
@@ -23,22 +25,23 @@ rules_version = '2';
 //
 // Access Matrix:
 //   Collection levels ->
-//     get: existing doc if resource.data.isPublic == true OR authenticated owner (resource != null prevents null-deref and preserves anti-enumeration);
-//     list: public if resource.data.isPublic == true OR authenticated owner (resource.data.ownerId == request.auth.uid);
-//     create: authenticated creator (ownerId == request.auth.uid), server timestamps pinned, full schema validation;
-//     update: authenticated owner (resource.data.ownerId == request.auth.uid), code/ownerId/createdAt immutable, updatedAt pinned, full schema validation;
-//     delete: authenticated owner (resource.data.ownerId == request.auth.uid).
+//     get: existing doc if resource.data.isPublic == true OR Google-signed-in owner (resource != null prevents null-deref and preserves anti-enumeration);
+//     list: public if resource.data.isPublic == true OR Google-signed-in owner (resource.data.ownerId == request.auth.uid);
+//     create: Google-signed-in creator (sign_in_provider == 'google.com', ownerId == request.auth.uid), server timestamps pinned, verified clearHash & clearTimeMs required, full schema validation;
+//     update: Google-signed-in owner (resource.data.ownerId == request.auth.uid), code/ownerId/createdAt immutable, updatedAt pinned, verified clearHash & clearTimeMs required, full schema validation;
+//     delete: Google-signed-in owner (resource.data.ownerId == request.auth.uid).
 //   Collection levelKv ->
-//     get: existing doc if resource.data.isPublic == true OR authenticated owner;
-//     list: public if resource.data.isPublic == true OR authenticated owner (resource.data.ownerId == request.auth.uid);
-//     create: authenticated owner of parent levels/{levelCode} (verified via exists/get), ownerId == request.auth.uid, isPublic matches parent, updatedAt pinned, full schema validation;
-//     update: authenticated owner (resource.data.ownerId == request.auth.uid) of parent levels/{levelCode}, levelCode/key/ownerId immutable, isPublic matches parent, updatedAt pinned, full schema validation;
-//     delete: authenticated owner (resource.data.ownerId == request.auth.uid).
+//     get: existing doc if resource.data.isPublic == true OR Google-signed-in owner;
+//     list: public if resource.data.isPublic == true OR Google-signed-in owner (resource.data.ownerId == request.auth.uid);
+//     create: Google-signed-in owner of parent levels/{levelCode} (verified via exists/get), ownerId == request.auth.uid, isPublic matches parent, updatedAt pinned, full schema validation;
+//     update: Google-signed-in owner (resource.data.ownerId == request.auth.uid) of parent levels/{levelCode}, levelCode/key/ownerId immutable, isPublic matches parent, updatedAt pinned, full schema validation;
+//     delete: Google-signed-in owner (resource.data.ownerId == request.auth.uid).
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isAuthenticated() {
-      return request.auth != null;
+    function isGoogleAuthenticated() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
     }
 
     function hasRequiredFields(fields) {
@@ -73,10 +76,12 @@ service cloud.firestore {
     function isValidLevel(data, levelCode) {
       return hasRequiredFields([
           'code', 'title', 'theme', 'roomCount', 'payload',
+          'clearHash', 'clearTimeMs',
           'isPublic', 'ownerId', 'ownerName', 'createdAt', 'updatedAt'
         ])
         && hasOnlyAllowedFields([
           'code', 'title', 'theme', 'roomCount', 'payload',
+          'clearHash', 'clearTimeMs',
           'isPublic', 'ownerId', 'ownerName', 'createdAt', 'updatedAt'
         ])
         && isValidLevelCode(data.code)
@@ -93,6 +98,12 @@ service cloud.firestore {
         && data.payload.size() >= 10
         && data.payload.size() <= 16000
         && data.payload.matches('^#play=v[12][.][A-Za-z0-9_-]+$')
+        && data.clearHash is string
+        && data.clearHash.size() == 64
+        && data.clearHash.matches('^[0-9a-f]{64}$')
+        && data.clearTimeMs is int
+        && data.clearTimeMs >= 100
+        && data.clearTimeMs <= 3600000
         && data.isPublic is bool
         && data.ownerId is string
         && data.ownerId.size() >= 1
@@ -135,49 +146,49 @@ service cloud.firestore {
     match /levels/{levelCode} {
       allow get: if resource != null
         && (resource.data.isPublic == true
-          || (isAuthenticated() && resource.data.ownerId == request.auth.uid));
+          || (isGoogleAuthenticated() && resource.data.ownerId == request.auth.uid));
 
       allow list: if resource.data.isPublic == true
-        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+        || (isGoogleAuthenticated() && resource.data.ownerId == request.auth.uid);
 
-      allow create: if isAuthenticated()
+      allow create: if isGoogleAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
         && isValidLevel(request.resource.data, levelCode);
 
-      allow update: if isAuthenticated()
+      allow update: if isGoogleAuthenticated()
         && resource.data.ownerId == request.auth.uid
         && areImmutableFieldsUnchanged(['code', 'ownerId', 'createdAt'])
         && request.resource.data.updatedAt == request.time
         && isValidLevel(request.resource.data, levelCode);
 
-      allow delete: if isAuthenticated()
+      allow delete: if isGoogleAuthenticated()
         && resource.data.ownerId == request.auth.uid;
     }
 
     match /levelKv/{entryId} {
       allow get: if resource != null
         && (resource.data.isPublic == true
-          || (isAuthenticated() && resource.data.ownerId == request.auth.uid));
+          || (isGoogleAuthenticated() && resource.data.ownerId == request.auth.uid));
 
       allow list: if resource.data.isPublic == true
-        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+        || (isGoogleAuthenticated() && resource.data.ownerId == request.auth.uid);
 
-      allow create: if isAuthenticated()
+      allow create: if isGoogleAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.updatedAt == request.time
         && isValidLevelKv(request.resource.data, entryId)
         && isParentLevelOwner(request.resource.data.levelCode, request.resource.data.isPublic);
 
-      allow update: if isAuthenticated()
+      allow update: if isGoogleAuthenticated()
         && resource.data.ownerId == request.auth.uid
         && areImmutableFieldsUnchanged(['levelCode', 'key', 'ownerId'])
         && request.resource.data.updatedAt == request.time
         && isValidLevelKv(request.resource.data, entryId)
         && isParentLevelOwner(request.resource.data.levelCode, request.resource.data.isPublic);
 
-      allow delete: if isAuthenticated()
+      allow delete: if isGoogleAuthenticated()
         && resource.data.ownerId == request.auth.uid;
     }
 

@@ -27,7 +27,8 @@ import {
   decodeSharedHash,
 } from './shareCodec.js';
 import { fetchPlayableCloudLevel } from './cloudLevels.js';
-import { normalizeLevelCode } from './levelKv.js';
+import { applyLevelKvOverrides, normalizeLevelCode } from './levelKv.js';
+import { formatClearTime, recordVerifiedClear } from './clearCheck.js';
 
 // Core singletons
 const store = new ProjectStore();
@@ -59,6 +60,11 @@ let renamingRoomIndex = null;
 let sharedPreviewProject = null;
 let sharedSpriteRenderer = null;
 let shareModalSlotId = null;
+
+// Clear Check run state (Super Mario Maker style: must beat from Room 1 to publish)
+let currentPlayStartedFromRoom0 = false;
+let activeClearCheckKv = null;
+let activeClearCheckRun = false;
 
 // Track held physical key codes per logical action so releasing one alias doesn't cancel another
 const heldActionKeys = {
@@ -123,13 +129,46 @@ const engine = new PlatformerEngine({
   audio,
   onWin({ coins, totalCoins, time }) {
     const activeProj = sharedPreviewProject || store.project;
-    document.getElementById('overlay-badge').textContent = 'COURSE CLEAR!';
+    const badgeEl = document.getElementById('overlay-badge');
+    const clearStatusEl = document.getElementById('overlay-clear-status');
+    const publishBtn = document.getElementById('btn-overlay-publish');
+
+    badgeEl.textContent = activeClearCheckRun ? 'CLEAR CHECK PASSED!' : 'COURSE CLEAR!';
     document.getElementById('overlay-title').textContent = activeProj.title.toUpperCase();
     document.getElementById('overlay-stats').textContent =
       `Coins: ${coins}/${totalCoins}  ·  Time: ${time.toFixed(1)}s`;
     document.getElementById('btn-overlay-edit').textContent = sharedPreviewProject
       ? 'Back to My Studio'
       : '✎ Back to Editor';
+
+    clearStatusEl.classList.add('hidden');
+    clearStatusEl.classList.remove('clear-verified', 'clear-hint');
+    publishBtn.classList.add('hidden');
+
+    if (currentPlayStartedFromRoom0) {
+      const kvToRecord = !sharedPreviewProject && Array.isArray(activeClearCheckKv) ? activeClearCheckKv : [];
+      recordVerifiedClear(activeProj, {
+        timeSec: time,
+        coins,
+        totalCoins,
+        kvPairs: kvToRecord,
+        source: 'studio',
+      })
+        .then((rec) => {
+          if (!sharedPreviewProject) {
+            clearStatusEl.textContent = `✓ Clear Check Verified (${formatClearTime(rec.clearTimeMs)}) — Ready to Publish!`;
+            clearStatusEl.classList.add('clear-verified');
+            clearStatusEl.classList.remove('hidden');
+            publishBtn.classList.remove('hidden');
+          }
+        })
+        .catch(() => {});
+    } else if (!sharedPreviewProject) {
+      clearStatusEl.textContent = 'Room tested! Start from Room 1 (or click Run Clear Check in Arcade) to verify for publishing.';
+      clearStatusEl.classList.add('clear-hint');
+      clearStatusEl.classList.remove('hidden');
+    }
+
     playOverlay.classList.remove('hidden');
     triggerHaptic([18, 40, 28]);
   },
@@ -242,6 +281,10 @@ const cloudModal = new CloudModal({
       return;
     }
     showStatusToast(`Cloned "${res.slot.project.title}" (${loaded.record.code}) to My Games!`);
+  },
+  onStartClearCheck(kvPairs) {
+    startPlay({ clearCheck: true, clearCheckKv: kvPairs });
+    showStatusToast('Clear Check started from Room 1 — reach the Goal Portal to unlock publishing!');
   },
   onToast(msg) {
     showStatusToast(msg);
@@ -390,7 +433,7 @@ function switchTab(tab) {
   }
 }
 
-function startPlay({ pauseForTapStart = false } = {}) {
+function startPlay({ pauseForTapStart = false, clearCheck = false, clearCheckKv = null } = {}) {
   if (activeTab !== 'level') {
     switchTab('level');
   }
@@ -404,6 +447,8 @@ function startPlay({ pauseForTapStart = false } = {}) {
   }
   isPlaying = true;
   waitingForTapStart = Boolean(pauseForTapStart);
+  activeClearCheckRun = Boolean(clearCheck && !sharedPreviewProject);
+  activeClearCheckKv = activeClearCheckRun && Array.isArray(clearCheckKv) ? clearCheckKv : null;
   appShell.classList.add('handheld-playing');
 
   playOverlay.classList.add('hidden');
@@ -436,7 +481,16 @@ function startPlay({ pauseForTapStart = false } = {}) {
   syncTopbarPlayDisabledState();
   syncTouchPadVisibility();
   engine.spriteRenderer = sharedPreviewProject ? sharedSpriteRenderer : spriteRenderer;
-  engine.start(sharedPreviewProject || store.project, sharedPreviewProject ? 0 : null);
+
+  let projectToPlay = sharedPreviewProject || store.project;
+  if (activeClearCheckRun && activeClearCheckKv && activeClearCheckKv.length > 0) {
+    projectToPlay = applyLevelKvOverrides(projectToPlay, activeClearCheckKv).project;
+  }
+  const forcedStartRoom = sharedPreviewProject || activeClearCheckRun ? 0 : null;
+  const effectiveStartRoom = forcedStartRoom !== null ? forcedStartRoom : Number(projectToPlay.activeRoomIndex) || 0;
+  currentPlayStartedFromRoom0 = effectiveStartRoom === 0;
+
+  engine.start(projectToPlay, forcedStartRoom);
   resizeMainCanvas();
 }
 
@@ -447,6 +501,9 @@ function stopPlay() {
   }
   isPlaying = false;
   waitingForTapStart = false;
+  currentPlayStartedFromRoom0 = false;
+  activeClearCheckRun = false;
+  activeClearCheckKv = null;
   releaseWakeLock();
   appShell.classList.remove('handheld-playing');
 
@@ -1466,12 +1523,19 @@ function bindControls() {
   });
 
   // Play / Edit toggle
+  const restartCurrentPlay = () =>
+    startPlay({ clearCheck: activeClearCheckRun, clearCheckKv: activeClearCheckKv });
+
   playBtn.addEventListener('click', () => (isPlaying ? stopPlay() : startPlay()));
-  document.getElementById('btn-feel-play').addEventListener('click', startPlay);
-  document.getElementById('btn-art-play-preview').addEventListener('click', startPlay);
-  document.getElementById('btn-overlay-replay').addEventListener('click', startPlay);
+  document.getElementById('btn-feel-play').addEventListener('click', () => startPlay());
+  document.getElementById('btn-art-play-preview').addEventListener('click', () => startPlay());
+  document.getElementById('btn-overlay-replay').addEventListener('click', restartCurrentPlay);
+  document.getElementById('btn-overlay-publish').addEventListener('click', () => {
+    stopPlay();
+    cloudModal.open('publish');
+  });
   document.getElementById('btn-overlay-edit').addEventListener('click', stopPlay);
-  document.getElementById('btn-play-restart').addEventListener('click', startPlay);
+  document.getElementById('btn-play-restart').addEventListener('click', restartCurrentPlay);
 
   // History
   const undoBtn = document.getElementById('btn-undo');
@@ -1941,7 +2005,9 @@ function bindControls() {
   document.getElementById('btn-shared-exit').addEventListener('click', () => exitSharedPreview());
 
   document.getElementById('btn-handheld-save').addEventListener('click', saveSharedCopyToLibrary);
-  document.getElementById('btn-handheld-restart').addEventListener('click', () => startPlay());
+  document.getElementById('btn-handheld-restart').addEventListener('click', () =>
+    startPlay({ clearCheck: activeClearCheckRun, clearCheckKv: activeClearCheckKv })
+  );
   document.getElementById('btn-handheld-exit').addEventListener('click', () => stopPlay());
 
   document.getElementById('btn-tap-start').addEventListener('click', () => {
@@ -2052,7 +2118,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (e.code === 'KeyR') {
       if (e.repeat) return;
-      startPlay();
+      startPlay({ clearCheck: activeClearCheckRun, clearCheckKv: activeClearCheckKv });
       return;
     }
     const action = mapKeyToAction(e.code);

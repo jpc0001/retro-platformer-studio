@@ -26,6 +26,7 @@ import {
   sanitizeKvEntry,
   sanitizeLevelRecordMetadata,
 } from './levelKv.js';
+import { getVerifiedClear } from './clearCheck.js';
 
 export const OperationType = Object.freeze({
   CREATE: 'create',
@@ -124,6 +125,13 @@ export function getSignedInUser() {
   return authInstance?.currentUser || null;
 }
 
+export function isGoogleUser(user = null) {
+  const u = user || authInstance?.currentUser || null;
+  if (!u || u.isAnonymous) return false;
+  if (!Array.isArray(u.providerData) || u.providerData.length === 0) return false;
+  return u.providerData.some((p) => p && p.providerId === 'google.com');
+}
+
 export async function signInWithGoogle() {
   if (ensureLocalhostOriginForAuth()) {
     return null;
@@ -156,6 +164,8 @@ function mapLevelDoc(snap) {
     theme: d.theme || 'overworld',
     roomCount: Number(d.roomCount) || 1,
     payload: d.payload || '',
+    clearHash: d.clearHash || '',
+    clearTimeMs: Number(d.clearTimeMs) || 0,
     isPublic: Boolean(d.isPublic),
     ownerId: d.ownerId || '',
     ownerName: d.ownerName || 'Creator',
@@ -207,7 +217,7 @@ export async function listPublicLevels(maxCount = 40) {
 export async function listMyCloudLevels(maxCount = 40) {
   const { auth, db } = await initCloud();
   const user = auth.currentUser;
-  if (!user) return [];
+  if (!user || !isGoogleUser(user)) return [];
   const path = 'levels';
   try {
     const q = query(
@@ -236,7 +246,7 @@ export async function listLevelKvPairs(rawCode, { ownerOnly = false } = {}) {
   try {
     const user = auth.currentUser;
     const constraints = [where('levelCode', '==', code)];
-    if (ownerOnly && user) {
+    if (ownerOnly && user && isGoogleUser(user)) {
       constraints.push(where('ownerId', '==', user.uid));
     } else {
       constraints.push(where('isPublic', '==', true));
@@ -298,7 +308,8 @@ export async function fetchPlayableCloudLevel(rawCode) {
 
 /**
  * Publish or update a level + its centralized key-value pairs in Firestore.
- * Prompts Google Sign-In on first publish if not yet signed in.
+ * Strictly requires Google Sign-In AND a verified Clear Check matching the exact
+ * playable level (including any live physics KV overrides).
  */
 export async function publishCloudLevel({ project, code, isPublic = true, kvPairs = [] }) {
   const { auth, db } = await initCloud();
@@ -306,6 +317,9 @@ export async function publishCloudLevel({ project, code, isPublic = true, kvPair
   if (!user) {
     user = await signInWithGoogle();
     if (!user) return null;
+  }
+  if (!isGoogleUser(user)) {
+    throw new Error('Google Sign-In is required to upload or publish levels.');
   }
 
   const encoded = await encodeSharedGame(project);
@@ -317,6 +331,28 @@ export async function publishCloudLevel({ project, code, isPublic = true, kvPair
     isPublic,
     ownerName: user.displayName || user.email?.split('@')[0] || 'Creator',
   });
+
+  const cleanKvList = [];
+  const seenKeys = new Set();
+  for (const item of (kvPairs || []).slice(0, MAX_KV_PAIRS_PER_LEVEL)) {
+    if (!item || !String(item.key || '').trim()) continue;
+    const clean = sanitizeKvEntry({
+      levelCode: meta.code,
+      key: item.key,
+      value: item.value,
+      valueType: item.valueType || 'string',
+      isPublic: meta.isPublic,
+    });
+    if (seenKeys.has(clean.key)) continue;
+    seenKeys.add(clean.key);
+    cleanKvList.push(clean);
+  }
+
+  // Strictly require a verified Clear Check matching this exact playable level + KV overrides
+  const verifiedClear = await getVerifiedClear(project, cleanKvList);
+  if (!verifiedClear) {
+    throw new Error('Clear Check required! Complete this level from Room 1 in the Studio Editor or Player before publishing.');
+  }
 
   const levelRef = doc(db, 'levels', meta.code);
   const levelPath = `levels/${meta.code}`;
@@ -335,22 +371,6 @@ export async function publishCloudLevel({ project, code, isPublic = true, kvPair
     }
   }
 
-  const cleanKvList = [];
-  const seenKeys = new Set();
-  for (const item of (kvPairs || []).slice(0, MAX_KV_PAIRS_PER_LEVEL)) {
-    if (!item || !String(item.key || '').trim()) continue;
-    const clean = sanitizeKvEntry({
-      levelCode: meta.code,
-      key: item.key,
-      value: item.value,
-      valueType: item.valueType || 'string',
-      isPublic: meta.isPublic,
-    });
-    if (seenKeys.has(clean.key)) continue;
-    seenKeys.add(clean.key);
-    cleanKvList.push(clean);
-  }
-
   try {
     const levelPayload = {
       code: meta.code,
@@ -358,6 +378,8 @@ export async function publishCloudLevel({ project, code, isPublic = true, kvPair
       theme: meta.theme,
       roomCount: meta.roomCount,
       payload: encoded.hash,
+      clearHash: verifiedClear.clearHash,
+      clearTimeMs: verifiedClear.clearTimeMs,
       isPublic: meta.isPublic,
       ownerId: user.uid,
       ownerName: meta.ownerName,
@@ -407,6 +429,7 @@ export async function publishCloudLevel({ project, code, isPublic = true, kvPair
     isPublic: meta.isPublic,
     kvCount: cleanKvList.length,
     payloadChars: encoded.hash.length,
+    clearTimeMs: verifiedClear.clearTimeMs,
   };
 }
 
@@ -420,6 +443,9 @@ export async function deleteCloudLevel(rawCode) {
   if (!auth.currentUser) {
     await signInWithGoogle();
     if (!auth.currentUser) return false;
+  }
+  if (!isGoogleUser(auth.currentUser)) {
+    throw new Error('Google Sign-In is required to delete published levels.');
   }
 
   const existingKv = await listLevelKvPairs(code, { ownerOnly: true });

@@ -36,6 +36,19 @@
           "maxLength": 16000,
           "pattern": "^#play=v[12][.][A-Za-z0-9_-]+$"
         },
+        "clearHash": {
+          "type": "string",
+          "description": "SHA-256 gameplay fingerprint verified by completing the level from Room 1 in Studio Editor or Player.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "clearTimeMs": {
+          "type": "integer",
+          "description": "Verified creator completion time in milliseconds (100ms to 1 hour).",
+          "minimum": 100,
+          "maximum": 3600000
+        },
         "isPublic": {
           "type": "boolean",
           "description": "Whether the level is playable publicly in the Cloud Arcade and Android player."
@@ -69,6 +82,8 @@
         "theme",
         "roomCount",
         "payload",
+        "clearHash",
+        "clearTimeMs",
         "isPublic",
         "ownerId",
         "ownerName",

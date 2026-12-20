@@ -330,8 +330,10 @@
                 <div id="overlay-badge" class="overlay-badge">COURSE CLEAR!</div>
                 <h2 id="overlay-title" class="overlay-title">MISSION COMPLETE</h2>
                 <p id="overlay-stats" class="overlay-stats">Coins: 0 · Time: 0.0s</p>
+                <p id="overlay-clear-status" class="overlay-clear-status hidden"></p>
                 <div class="overlay-actions">
                   <button id="btn-overlay-replay" class="play-btn small">▶ Play Again</button>
+                  <button id="btn-overlay-publish" class="action-btn accent-amber hidden">★ Publish to Arcade</button>
                   <button id="btn-overlay-edit" class="action-btn">✎ Back to Editor</button>
                 </div>
               </div>
@@ -696,11 +698,32 @@
 
         <!-- Pane 2: Publish Current Level & Key-Value Pairs -->
         <div id="arcade-pane-publish" class="arcade-pane hidden">
-          <div class="cloud-auth-bar">
-            <span id="cloud-auth-status" class="card-note">Not signed in — sign in with Google when publishing.</span>
-            <div class="cloud-auth-actions">
-              <button id="btn-cloud-signin" class="action-btn accent-teal">Sign in with Google</button>
-              <button id="btn-cloud-signout" class="action-btn hidden">Sign Out</button>
+          <div class="publish-gates-box" aria-label="Publish Requirements">
+            <div id="gate-auth-row" class="publish-gate-row gate-pending">
+              <div class="publish-gate-info">
+                <span id="gate-auth-icon" class="publish-gate-icon" aria-hidden="true">🔒</span>
+                <div>
+                  <strong class="publish-gate-title">1. Google Sign-In Required</strong>
+                  <span id="cloud-auth-status" class="card-note">Sign in with your Google account to upload or publish levels.</span>
+                </div>
+              </div>
+              <div class="cloud-auth-actions">
+                <button id="btn-cloud-signin" class="action-btn accent-teal" type="button">Sign in with Google</button>
+                <button id="btn-cloud-signout" class="action-btn hidden" type="button">Sign Out</button>
+              </div>
+            </div>
+
+            <div id="gate-clear-row" class="publish-gate-row gate-pending">
+              <div class="publish-gate-info">
+                <span id="gate-clear-icon" class="publish-gate-icon" aria-hidden="true">🚩</span>
+                <div>
+                  <strong class="publish-gate-title">2. Clear Check Required</strong>
+                  <span id="publish-clear-status" class="card-note">Complete this level from Room 1 in the Studio Editor or Player to prove it is beatable.</span>
+                </div>
+              </div>
+              <div class="cloud-auth-actions">
+                <button id="btn-run-clear-check" class="action-btn accent-amber" type="button">▶ Run Clear Check</button>
+              </div>
             </div>
           </div>
 
