@@ -70,6 +70,45 @@ export function drawWorldBackground(ctx, themeId, camX, viewW, viewH, time = 0) 
   }
 }
 
+const DEATH_MESSAGES = {
+  pit: {
+    title: 'FELL INTO THE ABYSS!',
+    subtitle: 'Watch that last step...',
+    accent: '#73c8ff',
+    particle: '#73c8ff',
+  },
+  lava: {
+    title: 'MELTED IN MAGMA!',
+    subtitle: 'Too hot to handle!',
+    accent: '#ff8c42',
+    particle: '#ff8c42',
+  },
+  spikes: {
+    title: 'SPIKED!',
+    subtitle: 'Sharp landing — watch your step!',
+    accent: '#ff5d73',
+    particle: '#ff5d73',
+  },
+  boss: {
+    title: 'DEFEATED BY THE BOSS!',
+    subtitle: 'Study its pattern and strike back!',
+    accent: '#ff4d6d',
+    particle: '#ffd23f',
+  },
+  plasma: {
+    title: 'ZAPPED BY PLASMA!',
+    subtitle: 'Dodge those turret shots!',
+    accent: '#ffd23f',
+    particle: '#ffd23f',
+  },
+  enemy: {
+    title: "KO'D!",
+    subtitle: 'Jump on top or blast them first!',
+    accent: '#ff5d73',
+    particle: '#e84138',
+  },
+};
+
 export class PlatformerEngine {
   constructor({ spriteRenderer, audio, onWin, onPickup, onAbilityChange, onHaptic }) {
     this.spriteRenderer = spriteRenderer;
@@ -120,6 +159,8 @@ export class PlatformerEngine {
     this.time = 0;
     this.activeSign = null;
     this.warpFlashTimer = 0;
+    this.deathCutscene = null;
+    this.respawnFadeTimer = 0;
 
     this.camX = 0;
     this.camY = 0;
@@ -283,6 +324,8 @@ export class PlatformerEngine {
     this.activeCheckpoint = null;
     this.activeSign = null;
     this.warpFlashTimer = 0;
+    this.deathCutscene = null;
+    this.respawnFadeTimer = 0;
     this.shakeTimer = 0;
     this.shakeMag = 0;
     this.clearInputs();
@@ -472,9 +515,17 @@ export class PlatformerEngine {
     this.time += dt;
 
     if (this.warpFlashTimer > 0) this.warpFlashTimer = Math.max(0, this.warpFlashTimer - dt);
+    if (this.respawnFadeTimer > 0) this.respawnFadeTimer = Math.max(0, this.respawnFadeTimer - dt);
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
       if (this.shakeTimer === 0) this.shakeMag = 0;
+    }
+
+    if (this.deathCutscene) {
+      this.updateParticles(dt);
+      this.updateDeathCutscene(dt);
+      this.consumeEdgeInputs();
+      return;
     }
 
     for (const [k, v] of this.bumpedBlocks.entries()) {
@@ -1128,7 +1179,7 @@ export class PlatformerEngine {
     this.checkPlayerTriggers(pl);
 
     if (pl.y > this.rows * TILE_SIZE + 32) {
-      this.hurtPlayer(99);
+      this.hurtPlayer(99, 'pit');
     }
   }
 
@@ -1438,11 +1489,11 @@ export class PlatformerEngine {
           this.sfx('spring');
           this.spawnParticles(cx, cy, '#ffd23f', 8, 90, 140, 2);
         } else if (t === TILES.LAVA) {
-          this.hurtPlayer(99);
+          this.hurtPlayer(99, 'lava');
           return;
         } else if (HAZARD_TILES.has(t)) {
-          const respawned = this.hurtPlayer(1);
-          if (respawned) return;
+          const defeated = this.hurtPlayer(1, 'spikes');
+          if (defeated) return;
         } else if (t === TILES.GOAL) {
           this.won = true;
           this.sfx('win');
@@ -1459,52 +1510,136 @@ export class PlatformerEngine {
     }
   }
 
-  hurtPlayer(amount) {
+  hurtPlayer(amount, cause = 'enemy') {
     const pl = this.player;
+    if (!pl || this.deathCutscene || this.won) return false;
     if (amount < 50 && pl.invulnTimer > 0) return false;
 
-    pl.hp -= amount;
+    pl.hp = Math.max(0, pl.hp - amount);
     pl.dashTimer = 0;
     pl.onLadder = false;
     pl.ridingPlatform = null;
     pl.jumpCuttable = false;
+
+    if (pl.hp <= 0) {
+      const msg = DEATH_MESSAGES[cause] || DEATH_MESSAGES.enemy;
+      const hasCheckpoint = !!this.activeCheckpoint;
+      const worldBottom = this.rows * TILE_SIZE;
+      const hopStartY = cause === 'pit' ? Math.min(pl.y, worldBottom - 8) : pl.y;
+
+      this.sfx('death');
+      this.onHaptic([32, 48, 38]);
+      this.triggerShake(7, 0.28);
+      this.spawnParticles(pl.x + pl.w / 2, hopStartY + pl.h / 2, msg.particle, 18, 135, 220, 3);
+      this.spawnParticles(pl.x + pl.w / 2, hopStartY + pl.h / 2, '#fff9d6', 8, 95, 160, 2);
+
+      pl.vx = 0;
+      pl.vy = 0;
+      pl.invulnTimer = 0;
+      pl.squashX = 1.28;
+      pl.squashY = 0.72;
+      this.activeSign = null;
+
+      this.deathCutscene = {
+        cause,
+        title: msg.title,
+        subtitle: msg.subtitle,
+        accent: msg.accent,
+        respawnLabel: hasCheckpoint ? 'Returning to Save Beacon...' : 'Returning to Start...',
+        timer: 0,
+        freezeDuration: 0.30,
+        skipReadyAt: 0.58,
+        fadeStart: 1.32,
+        duration: 1.66,
+        heroX: pl.x,
+        heroY: hopStartY,
+        heroVy: cause === 'pit' ? -295 : -245,
+        heroSpin: 0,
+        hopStarted: false,
+      };
+      return true;
+    }
+
     this.sfx('hurt');
     this.onHaptic(22);
     this.triggerShake(5, 0.2);
     this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h / 2, '#e84138', 12, 110, 240, 3);
-
-    if (pl.hp <= 0) {
-      if (this.activeCheckpoint && this.activeCheckpoint.roomIndex !== this.currentRoomIndex) {
-        this.bindActiveRoom(this.activeCheckpoint.roomIndex);
-      }
-      const target = this.activeCheckpoint || this.spawnPos;
-      pl.x = target.x;
-      pl.y = target.y;
-      pl.vx = 0;
-      pl.vy = 0;
-      pl.hp = pl.maxHp;
-      pl.invulnTimer = 1.2;
-      pl.coyoteTimer = 0;
-      pl.jumpBufferTimer = 0;
-      pl.wallDir = 0;
-      pl.wallCoyoteDir = 0;
-      pl.wallCoyoteTimer = 0;
-      pl.ladderCooldown = 0;
-      pl.dropThroughTimer = 0;
-      pl.capeFlying = false;
-      pl.capeGliding = false;
-      pl.capeCharge = 0;
-      pl.capeFlightEnergy = 1;
-      pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
-      this.enemyProjectiles = [];
-      this.snapCameraOnNextRender = true;
-      return true;
-    }
-
     pl.invulnTimer = 1.2;
     pl.vy = -210;
     pl.vx = -pl.facing * 120;
     return false;
+  }
+
+  updateDeathCutscene(dt) {
+    const dc = this.deathCutscene;
+    const pl = this.player;
+    if (!dc || !pl) return;
+
+    dc.timer += dt;
+
+    if (dc.timer >= dc.freezeDuration) {
+      dc.hopStarted = true;
+      dc.heroVy += 740 * dt;
+      dc.heroY += dc.heroVy * dt;
+      dc.heroSpin += 9.5 * dt * (pl.facing || 1);
+      pl.squashX += (1 - pl.squashX) * Math.min(1, dt * 12);
+      pl.squashY += (1 - pl.squashY) * Math.min(1, dt * 12);
+    }
+
+    // Allow impatient players to fast-forward straight into the fade after skipReadyAt
+    if (
+      dc.timer >= dc.skipReadyAt &&
+      dc.timer < dc.fadeStart &&
+      (this.input.jumpPressed || this.input.shootPressed)
+    ) {
+      dc.timer = dc.fadeStart;
+    }
+
+    if (dc.timer >= dc.duration) {
+      this.completeDeathRespawn();
+    }
+  }
+
+  completeDeathRespawn() {
+    const pl = this.player;
+    if (!pl) {
+      this.deathCutscene = null;
+      return;
+    }
+
+    if (this.activeCheckpoint && this.activeCheckpoint.roomIndex !== this.currentRoomIndex) {
+      this.bindActiveRoom(this.activeCheckpoint.roomIndex);
+    }
+    const target = this.activeCheckpoint || this.spawnPos;
+    pl.x = target.x;
+    pl.y = target.y;
+    pl.vx = 0;
+    pl.vy = 0;
+    pl.prevVy = 0;
+    pl.hp = pl.maxHp;
+    pl.invulnTimer = 1.2;
+    pl.coyoteTimer = 0;
+    pl.jumpBufferTimer = 0;
+    pl.wallDir = 0;
+    pl.wallCoyoteDir = 0;
+    pl.wallCoyoteTimer = 0;
+    pl.ladderCooldown = 0;
+    pl.dropThroughTimer = 0;
+    pl.ridingPlatform = null;
+    pl.onLadder = false;
+    pl.capeFlying = false;
+    pl.capeGliding = false;
+    pl.capeCharge = 0;
+    pl.capeFlightEnergy = 1;
+    pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
+    pl.squashX = 1;
+    pl.squashY = 1;
+    this.projectiles = [];
+    this.enemyProjectiles = [];
+    this.deathCutscene = null;
+    this.respawnFadeTimer = 0.28;
+    this.snapCameraOnNextRender = true;
+    this.spawnParticles(pl.x + pl.w / 2, pl.y + pl.h / 2, '#73c8ff', 10, 80, 60, 2);
   }
 
   damageEnemy(e, dmg = 1) {
@@ -1598,7 +1733,7 @@ export class PlatformerEngine {
       }
       if (this.aabb(orb, pl)) {
         this.enemyProjectiles.splice(i, 1);
-        this.hurtPlayer(1);
+        this.hurtPlayer(1, 'plasma');
       }
     }
   }
@@ -1801,7 +1936,7 @@ export class PlatformerEngine {
           pl.squashY = 0.78;
           this.damageEnemy(e, 1);
         } else {
-          this.hurtPlayer(1);
+          this.hurtPlayer(1, e.isBoss ? 'boss' : 'enemy');
         }
       }
     }
@@ -1850,7 +1985,7 @@ export class PlatformerEngine {
       this.camX = targetCamX;
       this.camY = targetCamY;
       this.snapCameraOnNextRender = false;
-    } else {
+    } else if (!this.deathCutscene) {
       const camAlpha = 1 - Math.exp(-9 * Math.min(0.05, frameDt));
       this.camX += (targetCamX - this.camX) * camAlpha;
       this.camY += (targetCamY - this.camY) * camAlpha;
@@ -1989,49 +2124,77 @@ export class PlatformerEngine {
       ctx.fillRect(Math.floor(orb.x), Math.floor(orb.y), orb.w, orb.h);
     }
 
-    // Draw hero (multi-frame Run 1 / Run 2 + Shoot + Jump!)
+    // Draw hero (multi-frame Run 1 / Run 2 + Shoot + Jump, or Death Hop Cutscene!)
     const pl = this.player;
-    const blinkHide = pl.invulnTimer > 0 && Math.floor(pl.invulnTimer * 18) % 2 === 0;
-    if (!blinkHide) {
-      let heroKey = 'hero_idle';
-      if (pl.shootAnimTimer > 0) {
-        heroKey = 'hero_shoot';
-      } else if (!pl.onGround && !pl.onLadder) {
-        heroKey = 'hero_jump';
-      } else if (Math.abs(pl.vx) > 15 || (pl.onLadder && Math.abs(pl.vy) > 10)) {
-        const frame = Math.floor(this.time * 10) % 4;
-        heroKey = frame === 1 ? 'hero_run' : frame === 3 ? 'hero_run2' : 'hero_idle';
-      }
-
-      const heroSpr = this.spriteRenderer.getCanvas(heroKey) || this.spriteRenderer.getCanvas('hero_idle');
+    const dc = this.deathCutscene;
+    if (dc) {
+      const heroSpr = this.spriteRenderer.getCanvas('hero_jump') || this.spriteRenderer.getCanvas('hero_idle');
       if (heroSpr) {
         ctx.save();
-        // Pixel-lock hero to moving platform when riding so there is zero 1px sub-pixel shimmer!
-        let drawX = Math.round(pl.x + pl.w / 2);
-        let drawY = Math.round(pl.y + pl.h);
-        if (pl.ridingPlatform) {
-          drawX = Math.round(pl.ridingPlatform.x) + Math.round(pl.x - pl.ridingPlatform.x + pl.w / 2);
-          drawY = Math.round(pl.ridingPlatform.y);
+        const tremorX = !dc.hopStarted ? Math.sin(dc.timer * 90) * 1.3 : 0;
+        const cx = Math.round(dc.heroX + pl.w / 2 + tremorX);
+        const cy = Math.round(dc.heroY + pl.h / 2);
+
+        // Brief impact flash ring on freeze-frame hit
+        if (!dc.hopStarted) {
+          const ringAlpha = Math.max(0, 1 - dc.timer / dc.freezeDuration) * 0.7;
+          ctx.fillStyle = `rgba(255, 249, 214, ${ringAlpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 11 + dc.timer * 18, 0, Math.PI * 2);
+          ctx.fill();
         }
-        ctx.translate(drawX, drawY);
+
+        ctx.translate(cx, cy);
+        if (dc.hopStarted) {
+          ctx.rotate(dc.heroSpin);
+        }
         ctx.scale(pl.facing * pl.squashX, pl.squashY);
-
-        // Dynamic flowing SNES Golden Cape behind hero (works with any custom Hero pixel art!)
-        if (pl.abilities.cape) {
-          this.renderHeroCape(ctx, pl);
-        }
-
-        ctx.drawImage(heroSpr, -TILE_SIZE / 2, -TILE_SIZE);
-
-        // Golden Cape Spin swoosh overlay
-        if (pl.capeSpinTimer > 0) {
-          const spinPct = pl.capeSpinTimer / 0.24;
-          ctx.fillStyle = `rgba(255, 210, 63, ${(0.45 + spinPct * 0.45).toFixed(2)})`;
-          ctx.fillRect(-15, -10, 30, 4);
-          ctx.fillStyle = `rgba(255, 249, 214, ${(spinPct * 0.85).toFixed(2)})`;
-          ctx.fillRect(-13, -9, 26, 2);
-        }
+        ctx.drawImage(heroSpr, -TILE_SIZE / 2, -TILE_SIZE / 2);
         ctx.restore();
+      }
+    } else {
+      const blinkHide = pl.invulnTimer > 0 && Math.floor(pl.invulnTimer * 18) % 2 === 0;
+      if (!blinkHide) {
+        let heroKey = 'hero_idle';
+        if (pl.shootAnimTimer > 0) {
+          heroKey = 'hero_shoot';
+        } else if (!pl.onGround && !pl.onLadder) {
+          heroKey = 'hero_jump';
+        } else if (Math.abs(pl.vx) > 15 || (pl.onLadder && Math.abs(pl.vy) > 10)) {
+          const frame = Math.floor(this.time * 10) % 4;
+          heroKey = frame === 1 ? 'hero_run' : frame === 3 ? 'hero_run2' : 'hero_idle';
+        }
+
+        const heroSpr = this.spriteRenderer.getCanvas(heroKey) || this.spriteRenderer.getCanvas('hero_idle');
+        if (heroSpr) {
+          ctx.save();
+          // Pixel-lock hero to moving platform when riding so there is zero 1px sub-pixel shimmer!
+          let drawX = Math.round(pl.x + pl.w / 2);
+          let drawY = Math.round(pl.y + pl.h);
+          if (pl.ridingPlatform) {
+            drawX = Math.round(pl.ridingPlatform.x) + Math.round(pl.x - pl.ridingPlatform.x + pl.w / 2);
+            drawY = Math.round(pl.ridingPlatform.y);
+          }
+          ctx.translate(drawX, drawY);
+          ctx.scale(pl.facing * pl.squashX, pl.squashY);
+
+          // Dynamic flowing SNES Golden Cape behind hero (works with any custom Hero pixel art!)
+          if (pl.abilities.cape) {
+            this.renderHeroCape(ctx, pl);
+          }
+
+          ctx.drawImage(heroSpr, -TILE_SIZE / 2, -TILE_SIZE);
+
+          // Golden Cape Spin swoosh overlay
+          if (pl.capeSpinTimer > 0) {
+            const spinPct = pl.capeSpinTimer / 0.24;
+            ctx.fillStyle = `rgba(255, 210, 63, ${(0.45 + spinPct * 0.45).toFixed(2)})`;
+            ctx.fillRect(-15, -10, 30, 4);
+            ctx.fillStyle = `rgba(255, 249, 214, ${(spinPct * 0.85).toFixed(2)})`;
+            ctx.fillRect(-13, -9, 26, 2);
+          }
+          ctx.restore();
+        }
       }
     }
 
@@ -2045,7 +2208,7 @@ export class PlatformerEngine {
     ctx.restore();
 
     // Draw active Signpost speech bubble in crisp screen space!
-    if (this.activeSign) {
+    if (this.activeSign && !dc) {
       const sx = (this.activeSign.x - Math.floor(this.camX)) * scale;
       const sy = (this.activeSign.y - Math.floor(this.camY)) * scale - 14;
       this.renderSignBubble(ctx, sx, sy, this.activeSign.text, viewW);
@@ -2058,6 +2221,121 @@ export class PlatformerEngine {
     }
 
     this.renderHud(ctx, viewW, viewH);
+
+    // Retro Death Cutscene banner & fade transition
+    if (dc) {
+      this.renderDeathCutsceneOverlay(ctx, viewW, viewH, dc);
+    } else if (this.respawnFadeTimer > 0) {
+      const fadeInAlpha = Math.max(0, Math.min(1, this.respawnFadeTimer / 0.28));
+      ctx.fillStyle = `rgba(9, 11, 18, ${fadeInAlpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, viewW, viewH);
+    }
+  }
+
+  renderDeathCutsceneOverlay(ctx, viewW, viewH, dc) {
+    ctx.save();
+
+    // Subtle dark retro vignette so the tumbling hero remains visible behind the banner
+    const vignetteAlpha = Math.min(1, dc.timer / 0.26) * 0.54;
+    ctx.fillStyle = `rgba(9, 11, 18, ${vignetteAlpha.toFixed(3)})`;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    // Slide-in retro arcade banner card (0.10s -> 0.34s ease-out)
+    const entryRaw = Math.max(0, Math.min(1, (dc.timer - 0.10) / 0.24));
+    const entryEase = 1 - Math.pow(1 - entryRaw, 3);
+
+    if (entryRaw > 0) {
+      const compact = viewW < 520 || viewH < 430;
+      const cardW = Math.min(compact ? 320 : 410, viewW - 28);
+      const cardH = compact ? 124 : 146;
+      const cx = Math.floor(viewW / 2);
+      const baseCenterY = Math.floor(viewH * (compact ? 0.46 : 0.44));
+      const slideOffset = Math.round((1 - entryEase) * -22);
+      const cardX = Math.floor(cx - cardW / 2);
+      const cardY = Math.max(46, Math.floor(baseCenterY - cardH / 2 + slideOffset));
+
+      ctx.globalAlpha = entryEase;
+
+      // Drop shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.beginPath();
+      ctx.roundRect(cardX + 4, cardY + 6, cardW, cardH, 10);
+      ctx.fill();
+
+      // Main card background
+      ctx.fillStyle = 'rgba(14, 18, 30, 0.94)';
+      ctx.beginPath();
+      ctx.roundRect(cardX, cardY, cardW, cardH, 10);
+      ctx.fill();
+
+      // Accent border
+      ctx.strokeStyle = dc.accent;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Top accent stripe
+      ctx.fillStyle = dc.accent;
+      ctx.beginPath();
+      ctx.roundRect(cardX + 2, cardY + 2, cardW - 4, 5, [8, 8, 0, 0]);
+      ctx.fill();
+
+      // Text alignment centered
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // Top status badge
+      ctx.font = `700 ${compact ? 10 : 11}px "Silkscreen", monospace`;
+      ctx.fillStyle = dc.accent;
+      ctx.fillText('✖  KNOCKED OUT  ✖', cx, cardY + (compact ? 24 : 28));
+
+      // Main cause headline (auto-fit width if narrow)
+      let titleSize = compact ? 15 : 19;
+      ctx.font = `700 ${titleSize}px "Silkscreen", monospace`;
+      while (titleSize > 11 && ctx.measureText(dc.title).width > cardW - 28) {
+        titleSize -= 1;
+        ctx.font = `700 ${titleSize}px "Silkscreen", monospace`;
+      }
+      ctx.fillStyle = '#fff9eb';
+      ctx.fillText(dc.title, cx, cardY + (compact ? 50 : 58));
+
+      // Cause flavor subtitle
+      ctx.font = `600 ${compact ? 12 : 14}px "Space Grotesk", sans-serif`;
+      ctx.fillStyle = '#d8e0f0';
+      ctx.fillText(dc.subtitle, cx, cardY + (compact ? 74 : 85));
+
+      // Subtle divider
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.fillRect(cardX + 22, cardY + (compact ? 91 : 104), cardW - 44, 1);
+
+      // Respawn destination + skip hint
+      const showSkip = dc.timer >= dc.skipReadyAt && dc.timer < dc.fadeStart;
+      ctx.font = `600 ${compact ? 10 : 11}px "Space Grotesk", sans-serif`;
+      ctx.fillStyle = showSkip ? '#ffd23f' : '#96a8c8';
+      const footerText = showSkip
+        ? `${dc.respawnLabel}  ·  Press JUMP to retry`
+        : dc.respawnLabel;
+      ctx.fillText(footerText, cx, cardY + (compact ? 106 : 122));
+
+      // Smooth bottom countdown bar
+      const pct = Math.max(0, Math.min(1, dc.timer / dc.fadeStart));
+      const barPad = 14;
+      const barW = cardW - barPad * 2;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+      ctx.fillRect(cardX + barPad, cardY + cardH - 7, barW, 3);
+      ctx.fillStyle = dc.accent;
+      ctx.fillRect(cardX + barPad, cardY + cardH - 7, Math.round(barW * (1 - pct)), 3);
+    }
+
+    // Smooth fade-out curtain into respawn
+    if (dc.timer >= dc.fadeStart) {
+      const fadeSpan = Math.max(0.05, dc.duration - dc.fadeStart);
+      const fadeAlpha = Math.max(0, Math.min(1, (dc.timer - dc.fadeStart) / fadeSpan));
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = `rgba(9, 11, 18, ${fadeAlpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, viewW, viewH);
+    }
+
+    ctx.restore();
   }
 
   renderHeroCape(ctx, pl) {
