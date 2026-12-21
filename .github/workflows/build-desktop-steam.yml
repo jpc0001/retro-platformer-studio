@@ -1,0 +1,71 @@
+name: Build Desktop & Steam Packages (Win / Mac / Linux / Steam Deck)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-desktop:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: Linux & Steam Deck
+            build_cmd: npm run build:linux
+            artifact_name: retro-arcade-linux-steamdeck
+            artifact_path: |
+              desktop/dist/*.AppImage
+              desktop/dist/*.tar.gz
+          - os: windows-latest
+            label: Windows x64
+            build_cmd: npm run build:win
+            artifact_name: retro-arcade-windows-x64
+            artifact_path: |
+              desktop/dist/*.exe
+          - os: macos-latest
+            label: macOS Universal
+            build_cmd: npm run build:mac
+            artifact_name: retro-arcade-macos
+            artifact_path: |
+              desktop/dist/*.dmg
+              desktop/dist/*.zip
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build web SDK & sync desktop assets
+        run: |
+          npm install
+          npm run build
+          npm run sync:desktop
+
+      - name: Install desktop shell dependencies
+        working-directory: desktop
+        run: npm install
+
+      - name: Package ${{ matrix.label }} build
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: ${{ matrix.build_cmd }}
+
+      - name: Upload ${{ matrix.label }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_path }}
+          retention-days: 30

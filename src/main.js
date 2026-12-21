@@ -31,6 +31,7 @@ import { fetchPlayableCloudLevel } from './cloudLevels.js';
 import { applyLevelKvOverrides, normalizeLevelCode } from './levelKv.js';
 import { formatClearTime, recordVerifiedClear } from './clearCheck.js';
 import { createFullscreenController } from './fullscreen.js';
+import { GamepadController } from './gamepadController.js';
 
 // Core singletons
 const store = new ProjectStore();
@@ -202,7 +203,31 @@ const engine = new PlatformerEngine({
     touchGamepad.syncAbilities(abilities, { pulseNew });
   },
   onHaptic(pattern) {
+    if (studioGamepad && studioGamepad.connected) {
+      studioGamepad.rumble(pattern);
+    }
     triggerHaptic(pattern);
+  },
+});
+
+const studioGamepad = new GamepadController({
+  onAction(action, isDown) {
+    if (isPlaying && !waitingForTapStart) {
+      engine.setKey(action, isDown);
+    }
+  },
+  onNav(ev) {
+    if (ev === 'pause') {
+      if (isPlaying) stopPlay();
+      else startPlay();
+    } else if (ev === 'restart' && isPlaying) {
+      startPlay({ clearCheck: activeClearCheckRun, clearCheckKv: activeClearCheckKv });
+    }
+  },
+  onConnectionChange({ connected, glyphs }) {
+    if (connected) {
+      showStatusToast(`🎮 ${glyphs.name} ready! Press ${glyphs.pause} to Playtest.`);
+    }
   },
 });
 
@@ -514,6 +539,7 @@ function startPlay({ pauseForTapStart = false, clearCheck = false, clearCheckKv 
   currentPlayStartedFromRoom0 = effectiveStartRoom === 0;
 
   engine.start(projectToPlay, forcedStartRoom);
+  studioGamepad.setMode('game');
   resizeMainCanvas();
 }
 
@@ -529,6 +555,7 @@ function stopPlay() {
   activeClearCheckKv = null;
   releaseWakeLock();
   studioFullscreen.exit();
+  studioGamepad.setMode('menu');
   appShell.classList.remove('handheld-playing');
 
   engine.stop();
@@ -2229,6 +2256,8 @@ function tick(now) {
   lastTime = now;
   const elapsedSec = now / 1000;
 
+  studioGamepad.poll(now);
+
   if (activeTab === 'level') {
     const viewW = stageContainer.clientWidth || 800;
     const viewH = stageContainer.clientHeight || 450;
@@ -2254,6 +2283,12 @@ function tick(now) {
   }
 
   requestAnimationFrame(tick);
+}
+
+// Keep Player <-> Studio navigation inside the same borderless window in the Desktop/Steam shell
+if (window.DesktopBridge && typeof window.DesktopBridge.getPlatform === 'function') {
+  const playerLink = document.getElementById('btn-open-standalone-player');
+  if (playerLink) playerLink.removeAttribute('target');
 }
 
 // Initialize Studio

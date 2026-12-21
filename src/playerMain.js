@@ -15,6 +15,7 @@ import {
   listPublicLevels,
 } from './cloudLevels.js';
 import { createFullscreenController } from './fullscreen.js';
+import { GamepadController, getGamepadGlyphs } from './gamepadController.js';
 
 const OFFLINE_CACHE_KEY = 'retro_arcade_player_cache_v1';
 const BUILTIN_TEMPLATES = [
@@ -34,8 +35,13 @@ function isAndroidApk() {
   return Boolean(window.AndroidBridge && typeof window.AndroidBridge.getPlatform === 'function');
 }
 
+function isDesktopApp() {
+  return Boolean(window.DesktopBridge && typeof window.DesktopBridge.getPlatform === 'function');
+}
+
 function isMobileViewport() {
   if (isAndroidApk()) return true;
+  if (isDesktopApp()) return false;
   const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
   const portraitPhone = window.innerWidth <= 768;
   const landscapePhone = window.innerHeight <= 540 && window.innerWidth <= 960;
@@ -49,7 +55,12 @@ let activeLobbyTab = 'all';
 let activeThemeFilter = 'all';
 let activeSearchQuery = '';
 let isPlaying = false;
+let isPaused = false;
 let userExitedFullscreen = false;
+let usingGamepadPrompts = false;
+let lobbyFocusIndex = 0;
+let pauseFocusIndex = 0;
+let winFocusIndex = 0;
 let activePlayMeta = null;
 let activeSpriteRenderer = new SpriteRenderer(createNewProject('marathon').sprites);
 let toastTimer = null;
@@ -71,8 +82,11 @@ const stageEl = document.getElementById('player-stage');
 const canvas = document.getElementById('player-canvas');
 const ctx = canvas.getContext('2d');
 const pickupToast = document.getElementById('player-pickup-toast');
+const pauseOverlay = document.getElementById('player-pause-overlay');
 const winOverlay = document.getElementById('player-win-overlay');
 const touchControlsEl = document.getElementById('player-touch-controls');
+const gamepadStatusPill = document.getElementById('gamepad-status-pill');
+const lobbyGamepadBar = document.getElementById('lobby-gamepad-bar');
 
 function syncFullscreenUI(active) {
   const buttons = [
@@ -103,7 +117,7 @@ const fullscreen = createFullscreenController(playerAppEl, {
 });
 
 function requestAutoFullscreen() {
-  if (isAndroidApk() || userExitedFullscreen || fullscreen.isActive()) return;
+  if (isAndroidApk() || isDesktopApp() || userExitedFullscreen || fullscreen.isActive()) return;
   fullscreen.enter();
 }
 
@@ -115,7 +129,20 @@ if (isAndroidApk()) {
   }
 }
 
+// Desktop / Steam app integration: show Quit buttons and apply full-bleed mode cleanly
+if (isDesktopApp()) {
+  document.getElementById('btn-lobby-quit')?.classList.remove('hidden');
+  document.getElementById('btn-pause-quit')?.classList.remove('hidden');
+  playerAppEl?.classList.add('is-fullscreen');
+  syncFullscreenUI(true);
+}
+
+let gamepadCtrl = null;
+
 function nativeHaptic(pattern) {
+  if (gamepadCtrl && gamepadCtrl.connected) {
+    gamepadCtrl.rumble(pattern);
+  }
   try {
     if (window.AndroidBridge && typeof window.AndroidBridge.vibrate === 'function') {
       const ms = Array.isArray(pattern) ? Number(pattern[0]) || 12 : Number(pattern) || 12;
@@ -315,7 +342,18 @@ const engine = new PlatformerEngine({
         source: 'player',
       }).catch(() => {});
     }
+    if (isDesktopApp() && typeof window.DesktopBridge.unlockAchievement === 'function') {
+      window.DesktopBridge.unlockAchievement('FIRST_CLEAR');
+      if (totalCoins > 0 && coins >= totalCoins) {
+        window.DesktopBridge.unlockAchievement('ALL_COINS');
+      }
+    }
+    isPaused = false;
+    pauseOverlay?.classList.add('hidden');
     winOverlay.classList.remove('hidden');
+    winFocusIndex = 0;
+    if (usingGamepadPrompts) syncOverlayFocus(winOverlay, winFocusIndex);
+    gamepadCtrl?.setMode('menu');
     nativeHaptic([20, 40, 28]);
   },
   onPickup(title, desc) {
@@ -367,6 +405,34 @@ window.addEventListener('orientationchange', () => {
   }, 120);
 });
 
+function openPauseMenu() {
+  if (!isPlaying || !winOverlay.classList.contains('hidden')) return;
+  isPaused = true;
+  engine.clearInputs();
+  touchGamepad.releaseAll();
+  gamepadCtrl?.setMode('menu');
+  const titleEl = document.getElementById('player-pause-title');
+  if (titleEl) titleEl.textContent = (activePlayMeta?.title || 'PAUSED').toUpperCase();
+  pauseOverlay?.classList.remove('hidden');
+  pauseFocusIndex = 0;
+  syncOverlayFocus(pauseOverlay, pauseFocusIndex);
+}
+
+function closePauseMenu() {
+  if (!isPaused) return;
+  isPaused = false;
+  pauseOverlay?.classList.add('hidden');
+  clearGamepadFocus();
+  if (isPlaying && winOverlay.classList.contains('hidden')) {
+    gamepadCtrl?.setMode('game');
+  }
+}
+
+function togglePauseMenu() {
+  if (isPaused) closePauseMenu();
+  else openPauseMenu();
+}
+
 function launchProject(project, { key = '', code = '', appliedOverrides = [] } = {}) {
   audio.ensureContext();
   activePlayMeta = { project, key, code, appliedOverrides, title: project.title };
@@ -386,34 +452,46 @@ function launchProject(project, { key = '', code = '', appliedOverrides = [] } =
     hudLevelSelect.value = key;
   }
 
+  isPaused = false;
+  pauseOverlay?.classList.add('hidden');
   winOverlay.classList.add('hidden');
   pickupToast.classList.add('hidden');
   lobbyView.classList.add('hidden');
   playView.classList.remove('hidden');
+  clearGamepadFocus();
 
   syncTouchControlsVisibility();
   isPlaying = true;
   touchGamepad.releaseAll();
   engine.clearInputs();
   engine.start(project, 0);
+  gamepadCtrl?.setMode('game');
   requestAnimationFrame(resizeCanvas);
 }
 
 function returnToLobby() {
   if (!isPlaying) return;
   isPlaying = false;
+  isPaused = false;
   userExitedFullscreen = false;
   engine.stop();
   engine.clearInputs();
   touchGamepad.releaseAll();
+  pauseOverlay?.classList.add('hidden');
   winOverlay.classList.add('hidden');
   pickupToast.classList.add('hidden');
   playView.classList.add('hidden');
   lobbyView.classList.remove('hidden');
+  gamepadCtrl?.setMode('menu');
+  if (usingGamepadPrompts) syncLobbyCardFocus();
 }
 
 // Native Android hardware Back button hook called by MainActivity.kt
 window.handleAndroidBackPress = () => {
+  if (isPaused) {
+    closePauseMenu();
+    return true;
+  }
   if (isPlaying) {
     returnToLobby();
     return true;
@@ -669,37 +747,235 @@ async function refreshCloudCatalog() {
   }
 }
 
-// Keyboard + Hardware Bluetooth/USB Gamepad polling
-const heldKeys = { left: new Set(), right: new Set(), up: new Set(), down: new Set(), jump: new Set(), shoot: new Set(), dash: new Set(), spin: new Set() };
-const prevPadState = { left: false, right: false, up: false, down: false, jump: false, shoot: false, dash: false, spin: false };
+// ===================== Full Controller-First Navigation, Glyphs & Pause Menu =====================
+const LOBBY_TAB_ORDER = ['all', 'cloud', 'builtin', 'saved'];
 
-function pollHardwareGamepad() {
-  if (!isPlaying || typeof navigator.getGamepads !== 'function') return;
-  const pads = navigator.getGamepads();
-  const pad = pads && Array.from(pads).find((p) => p && p.connected);
-  if (!pad) return;
+function clearGamepadFocus() {
+  document.querySelectorAll('.gp-focused').forEach((el) => el.classList.remove('gp-focused'));
+}
 
-  const axX = pad.axes[0] || 0;
-  const axY = pad.axes[1] || 0;
-  const b = (i) => Boolean(pad.buttons[i] && pad.buttons[i].pressed);
-  const next = {
-    left: axX < -0.35 || b(14),
-    right: axX > 0.35 || b(15),
-    up: axY < -0.45 || b(12),
-    down: axY > 0.45 || b(13),
-    jump: b(0) || b(1),
-    shoot: b(2),
-    dash: b(5) || b(7),
-    spin: b(3) || b(4),
-  };
+function getVisibleOverlayButtons(overlayEl) {
+  if (!overlayEl || overlayEl.classList.contains('hidden')) return [];
+  return Array.from(overlayEl.querySelectorAll('button')).filter((btn) => !btn.classList.contains('hidden'));
+}
 
-  for (const k of Object.keys(next)) {
-    if (next[k] !== prevPadState[k]) {
-      prevPadState[k] = next[k];
-      engine.setKey(k, next[k]);
+function syncOverlayFocus(overlayEl, idx) {
+  clearGamepadFocus();
+  const btns = getVisibleOverlayButtons(overlayEl);
+  if (btns.length === 0) return;
+  const clamped = ((idx % btns.length) + btns.length) % btns.length;
+  btns[clamped].classList.add('gp-focused');
+  return clamped;
+}
+
+function getLobbyCards() {
+  return Array.from(lobbyGrid.querySelectorAll('.arcade-card'));
+}
+
+function computeLobbyGridColumns(cards) {
+  if (cards.length <= 1) return 1;
+  const firstTop = Math.round(cards[0].getBoundingClientRect().top);
+  let cols = 0;
+  for (const card of cards) {
+    if (Math.abs(Math.round(card.getBoundingClientRect().top) - firstTop) <= 8) cols++;
+    else break;
+  }
+  return Math.max(1, cols);
+}
+
+function syncLobbyCardFocus() {
+  clearGamepadFocus();
+  if (isPlaying) return;
+  const cards = getLobbyCards();
+  if (cards.length === 0) return;
+  lobbyFocusIndex = Math.max(0, Math.min(cards.length - 1, lobbyFocusIndex));
+  const card = cards[lobbyFocusIndex];
+  card.classList.add('gp-focused');
+  card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function applyInputPromptMode(useGamepad, family = 'xbox') {
+  usingGamepadPrompts = Boolean(useGamepad);
+  const g = getGamepadGlyphs(family);
+
+  if (lobbyGamepadBar) {
+    lobbyGamepadBar.classList.toggle('hidden', !usingGamepadPrompts);
+  }
+  if (usingGamepadPrompts) {
+    const setText = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setText('gp-lobby-confirm', g.confirm);
+    setText('gp-lobby-random', g.random);
+    setText('gp-lobby-tabs', `${g.tabPrev} / ${g.tabNext}`);
+
+    setText('hint-move', 'L-Stick/D-Pad');
+    setText('hint-climb', 'Up/Down');
+    setText('hint-jump', g.jump);
+    setText('hint-shoot', g.shoot);
+    setText('hint-spin', `${g.spin} / ${g.dash}`);
+    setText('hint-restart', g.restart);
+    setText('hint-pause', g.pause);
+    setText('hint-levels', g.cancel);
+
+    // Hide on-screen touch overlay automatically when playing on a physical controller
+    if (touchPadEnabled && !isAndroidApk()) {
+      touchPadEnabled = false;
+      syncTouchControlsVisibility();
     }
+    if (!isPlaying) syncLobbyCardFocus();
+  } else {
+    const setText = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setText('hint-move', '←→');
+    setText('hint-climb', '↑↓');
+    setText('hint-jump', 'Space/Z');
+    setText('hint-shoot', 'X/J');
+    setText('hint-spin', 'C/Shift');
+    setText('hint-restart', 'R');
+    setText('hint-pause', 'P');
+    setText('hint-levels', 'Esc');
   }
 }
+
+function switchLobbyTab(tabId) {
+  activeLobbyTab = tabId;
+  lobbyFocusIndex = 0;
+  document.querySelectorAll('.lobby-tab-btn').forEach((b) => {
+    const act = b.dataset.lobbyTab === activeLobbyTab;
+    b.classList.toggle('active', act);
+    b.setAttribute('aria-selected', String(act));
+  });
+  renderCatalogView();
+  if (usingGamepadPrompts) syncLobbyCardFocus();
+}
+
+function handleGamepadNav(ev) {
+  // 1. Pause Menu active
+  if (isPaused) {
+    const btns = getVisibleOverlayButtons(pauseOverlay);
+    if (ev === 'pause' || ev === 'cancel') {
+      closePauseMenu();
+      return;
+    }
+    if (ev === 'up' || ev === 'left') {
+      pauseFocusIndex = syncOverlayFocus(pauseOverlay, pauseFocusIndex - 1) ?? 0;
+      return;
+    }
+    if (ev === 'down' || ev === 'right') {
+      pauseFocusIndex = syncOverlayFocus(pauseOverlay, pauseFocusIndex + 1) ?? 0;
+      return;
+    }
+    if (ev === 'confirm' && btns[pauseFocusIndex]) {
+      btns[pauseFocusIndex].click();
+    }
+    return;
+  }
+
+  // 2. Victory Overlay active
+  if (isPlaying && !winOverlay.classList.contains('hidden')) {
+    const btns = getVisibleOverlayButtons(winOverlay);
+    if (ev === 'cancel') {
+      returnToLobby();
+      return;
+    }
+    if (ev === 'left' || ev === 'up') {
+      winFocusIndex = syncOverlayFocus(winOverlay, winFocusIndex - 1) ?? 0;
+      return;
+    }
+    if (ev === 'right' || ev === 'down') {
+      winFocusIndex = syncOverlayFocus(winOverlay, winFocusIndex + 1) ?? 0;
+      return;
+    }
+    if (ev === 'confirm' && btns[winFocusIndex]) {
+      btns[winFocusIndex].click();
+      return;
+    }
+    if (ev === 'random') {
+      playRandomFromCatalog({ autoFullscreen: false });
+    }
+    return;
+  }
+
+  // 3. Active Gameplay (Start = Pause, Select = Quick Restart)
+  if (isPlaying) {
+    if (ev === 'pause') {
+      openPauseMenu();
+      return;
+    }
+    if (ev === 'restart' && activePlayMeta) {
+      launchProject(activePlayMeta.project, activePlayMeta);
+    }
+    return;
+  }
+
+  // 4. Lobby Level Selector
+  if (ev === 'random') {
+    playRandomFromCatalog({ autoFullscreen: true });
+    return;
+  }
+  if (ev === 'tabPrev' || ev === 'tabNext') {
+    const idx = LOBBY_TAB_ORDER.indexOf(activeLobbyTab);
+    const delta = ev === 'tabNext' ? 1 : -1;
+    const nextTab = LOBBY_TAB_ORDER[(idx + delta + LOBBY_TAB_ORDER.length) % LOBBY_TAB_ORDER.length];
+    switchLobbyTab(nextTab);
+    return;
+  }
+
+  const cards = getLobbyCards();
+  if (cards.length === 0) return;
+
+  if (ev === 'confirm') {
+    const card = cards[lobbyFocusIndex];
+    const key = card?.dataset.levelKey;
+    const item = getAllCatalogItems().find((i) => i.key === key);
+    if (item) playCatalogItem(item, { autoFullscreen: true });
+    return;
+  }
+
+  const cols = computeLobbyGridColumns(cards);
+  if (ev === 'right') lobbyFocusIndex = Math.min(cards.length - 1, lobbyFocusIndex + 1);
+  else if (ev === 'left') lobbyFocusIndex = Math.max(0, lobbyFocusIndex - 1);
+  else if (ev === 'down') lobbyFocusIndex = Math.min(cards.length - 1, lobbyFocusIndex + cols);
+  else if (ev === 'up') lobbyFocusIndex = Math.max(0, lobbyFocusIndex - cols);
+  syncLobbyCardFocus();
+}
+
+gamepadCtrl = new GamepadController({
+  onAction(action, isDown) {
+    if (isPlaying && !isPaused) {
+      engine.setKey(action, isDown);
+    }
+  },
+  onNav(ev) {
+    handleGamepadNav(ev);
+  },
+  onAnyInput({ family }) {
+    if (!usingGamepadPrompts) {
+      applyInputPromptMode(true, family);
+    }
+  },
+  onConnectionChange({ connected, family, glyphs }) {
+    if (gamepadStatusPill) {
+      gamepadStatusPill.classList.toggle('hidden', !connected);
+      if (connected) {
+        gamepadStatusPill.textContent = `🎮 ${glyphs.name}`;
+      }
+    }
+    if (connected) {
+      applyInputPromptMode(true, family);
+      showToast(`🎮 ${glyphs.name} connected!`);
+    } else {
+      applyInputPromptMode(false);
+    }
+  },
+});
+
+// Keyboard + Hardware Gamepad handling
+const heldKeys = { left: new Set(), right: new Set(), up: new Set(), down: new Set(), jump: new Set(), shoot: new Set(), dash: new Set(), spin: new Set() };
 
 function mapKey(code) {
   switch (code) {
@@ -721,20 +997,46 @@ function isInputFocused() {
   return el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA';
 }
 
+function togglePlayerFullscreen() {
+  if (isDesktopApp() && typeof window.DesktopBridge.toggleFullscreen === 'function') {
+    window.DesktopBridge.toggleFullscreen().then((isFs) => {
+      playerAppEl?.classList.toggle('is-fullscreen', Boolean(isFs));
+      syncFullscreenUI(Boolean(isFs));
+    }).catch(() => {});
+    return;
+  }
+  const entered = fullscreen.toggle();
+  userExitedFullscreen = !entered;
+}
+
 window.addEventListener('keydown', (e) => {
   if (isInputFocused()) return;
+  if (usingGamepadPrompts) {
+    applyInputPromptMode(false);
+    clearGamepadFocus();
+  }
   if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey && !isAndroidApk()) {
     if (e.repeat) return;
     e.preventDefault();
-    const entered = fullscreen.toggle();
-    userExitedFullscreen = !entered;
+    togglePlayerFullscreen();
     return;
   }
   if (!isPlaying) return;
+  if (e.code === 'KeyP') {
+    if (e.repeat) return;
+    e.preventDefault();
+    togglePauseMenu();
+    return;
+  }
   if (e.code === 'Escape') {
+    if (isPaused) {
+      closePauseMenu();
+      return;
+    }
     returnToLobby();
     return;
   }
+  if (isPaused) return;
   if (e.code === 'KeyR' && activePlayMeta) {
     launchProject(activePlayMeta.project, activePlayMeta);
     return;
@@ -759,28 +1061,23 @@ window.addEventListener('blur', () => {
   for (const s of Object.values(heldKeys)) s.clear();
   engine.clearInputs();
   touchGamepad.releaseAll();
+  gamepadCtrl.releaseAllActions();
 });
 
 // UI Wiring
 document.querySelectorAll('.lobby-tab-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    activeLobbyTab = btn.dataset.lobbyTab;
-    document.querySelectorAll('.lobby-tab-btn').forEach((b) => {
-      const act = b.dataset.lobbyTab === activeLobbyTab;
-      b.classList.toggle('active', act);
-      b.setAttribute('aria-selected', String(act));
-    });
-    renderCatalogView();
-  });
+  btn.addEventListener('click', () => switchLobbyTab(btn.dataset.lobbyTab));
 });
 
 document.getElementById('level-search-input').addEventListener('input', (e) => {
   activeSearchQuery = e.target.value;
+  lobbyFocusIndex = 0;
   renderCatalogView();
 });
 
 document.getElementById('theme-filter-select').addEventListener('change', (e) => {
   activeThemeFilter = e.target.value;
+  lobbyFocusIndex = 0;
   renderCatalogView();
 });
 
@@ -806,12 +1103,26 @@ document.getElementById('btn-random-level').addEventListener('click', () => play
 document.getElementById('btn-hud-random').addEventListener('click', () => playRandomFromCatalog({ autoFullscreen: false }));
 document.getElementById('btn-win-random').addEventListener('click', () => playRandomFromCatalog({ autoFullscreen: false }));
 
-const handleFullscreenButton = () => {
-  const entered = fullscreen.toggle();
-  userExitedFullscreen = !entered;
+document.getElementById('btn-lobby-fullscreen')?.addEventListener('click', togglePlayerFullscreen);
+document.getElementById('btn-player-fullscreen')?.addEventListener('click', togglePlayerFullscreen);
+
+const quitDesktopApp = () => {
+  if (isDesktopApp() && typeof window.DesktopBridge.quitApp === 'function') {
+    window.DesktopBridge.quitApp();
+  }
 };
-document.getElementById('btn-lobby-fullscreen')?.addEventListener('click', handleFullscreenButton);
-document.getElementById('btn-player-fullscreen')?.addEventListener('click', handleFullscreenButton);
+document.getElementById('btn-lobby-quit')?.addEventListener('click', quitDesktopApp);
+document.getElementById('btn-pause-quit')?.addEventListener('click', quitDesktopApp);
+
+document.getElementById('btn-pause-resume')?.addEventListener('click', closePauseMenu);
+document.getElementById('btn-pause-restart')?.addEventListener('click', () => {
+  if (activePlayMeta) launchProject(activePlayMeta.project, activePlayMeta);
+});
+document.getElementById('btn-pause-random')?.addEventListener('click', () => {
+  closePauseMenu();
+  playRandomFromCatalog({ autoFullscreen: false });
+});
+document.getElementById('btn-pause-lobby')?.addEventListener('click', returnToLobby);
 
 document.getElementById('btn-lobby-refresh').addEventListener('click', () => refreshCloudCatalog());
 
@@ -843,7 +1154,7 @@ document.getElementById('btn-player-mute').addEventListener('click', () => {
   if (textEl) textEl.textContent = isMuted ? 'Muted' : 'Sound';
 });
 
-// Main 60 FPS Loop
+// Main 60 FPS Loop (polls hardware controller continuously in BOTH Lobby and Gameplay!)
 let lastTime = performance.now();
 let acc = 0;
 const FIXED_DT = 1 / 60;
@@ -852,16 +1163,19 @@ function tick(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
+  gamepadCtrl.poll(now);
+
   if (isPlaying) {
-    pollHardwareGamepad();
-    acc += dt;
-    while (acc >= FIXED_DT) {
-      engine.update(FIXED_DT);
-      acc -= FIXED_DT;
+    if (!isPaused) {
+      acc += dt;
+      while (acc >= FIXED_DT) {
+        engine.update(FIXED_DT);
+        acc -= FIXED_DT;
+      }
     }
     const w = stageEl.clientWidth || 800;
     const h = stageEl.clientHeight || 450;
-    engine.render(ctx, w, h, dt);
+    engine.render(ctx, w, h, isPaused ? 0 : dt);
   }
   requestAnimationFrame(tick);
 }
