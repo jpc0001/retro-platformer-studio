@@ -808,6 +808,7 @@ function applyInputPromptMode(useGamepad, family = 'xbox') {
     };
     setText('gp-lobby-confirm', g.confirm);
     setText('gp-lobby-random', g.random);
+    setText('gp-lobby-studio', g.studio);
     setText('gp-lobby-tabs', `${g.tabPrev} / ${g.tabNext}`);
 
     setText('hint-move', 'L-Stick/D-Pad');
@@ -913,6 +914,10 @@ function handleGamepadNav(ev) {
   }
 
   // 4. Lobby Level Selector
+  if (ev === 'studio') {
+    window.location.href = 'index.html';
+    return;
+  }
   if (ev === 'random') {
     playRandomFromCatalog({ autoFullscreen: true });
     return;

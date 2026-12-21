@@ -46,6 +46,14 @@ export function getGamepadGlyphs(family = 'xbox') {
       spin: '△ / L1',
       dash: 'R1 / R2',
       random: '△',
+      studio: '□',
+      palette: '□',
+      tool: '△',
+      undo: 'L2',
+      redo: 'R2',
+      pick: 'L3',
+      zoom: 'R3',
+      menu: 'Share',
       pause: 'Options',
       restart: 'Share',
       tabPrev: 'L1',
@@ -63,6 +71,14 @@ export function getGamepadGlyphs(family = 'xbox') {
       spin: 'X / L',
       dash: 'R / ZR',
       random: 'X',
+      studio: 'Y',
+      palette: 'Y',
+      tool: 'X',
+      undo: 'ZL',
+      redo: 'ZR',
+      pick: 'LS',
+      zoom: 'RS',
+      menu: '−',
       pause: '+',
       restart: '−',
       tabPrev: 'L',
@@ -79,6 +95,14 @@ export function getGamepadGlyphs(family = 'xbox') {
     spin: 'Y / LB',
     dash: 'RB / RT',
     random: 'Y',
+    studio: 'X',
+    palette: 'X',
+    tool: 'Y',
+    undo: 'LT',
+    redo: 'RT',
+    pick: 'LS',
+    zoom: 'RS',
+    menu: 'View',
     pause: 'Start',
     restart: 'View',
     tabPrev: 'LB',
@@ -92,6 +116,16 @@ function isBtnPressed(pad, idx) {
   return Boolean(btn.pressed || (typeof btn.value === 'number' && btn.value > 0.5));
 }
 
+function applyRadialDeadzone(rawX, rawY, deadzone) {
+  const mag = Math.hypot(rawX, rawY);
+  if (mag < deadzone) return { x: 0, y: 0 };
+  const scaled = Math.min(1, (mag - deadzone) / Math.max(0.001, 1 - deadzone));
+  return {
+    x: (rawX / mag) * scaled,
+    y: (rawY / mag) * scaled,
+  };
+}
+
 export function readGamepadSnapshot(pad, deadzone = GAMEPAD_DEADZONE) {
   const empty = {
     actions: { left: false, right: false, up: false, down: false, jump: false, shoot: false, dash: false, spin: false },
@@ -103,10 +137,30 @@ export function readGamepadSnapshot(pad, deadzone = GAMEPAD_DEADZONE) {
       confirm: false,
       cancel: false,
       random: false,
+      studio: false,
       pause: false,
       restart: false,
       tabPrev: false,
       tabNext: false,
+    },
+    raw: {
+      lx: 0,
+      ly: 0,
+      rx: 0,
+      ry: 0,
+      dpad: { up: false, down: false, left: false, right: false },
+      a: false,
+      b: false,
+      x: false,
+      y: false,
+      lb: false,
+      rb: false,
+      lt: false,
+      rt: false,
+      l3: false,
+      r3: false,
+      select: false,
+      start: false,
     },
     anyInput: false,
   };
@@ -117,11 +171,21 @@ export function readGamepadSnapshot(pad, deadzone = GAMEPAD_DEADZONE) {
   const radial = Math.hypot(axX, axY);
   const stickX = radial >= deadzone ? axX : 0;
   const stickY = radial >= deadzone ? axY : 0;
+  const leftStick = applyRadialDeadzone(axX, axY, deadzone);
 
-  const left = stickX < -deadzone || isBtnPressed(pad, 14);
-  const right = stickX > deadzone || isBtnPressed(pad, 15);
-  const up = stickY < -Math.max(deadzone, 0.36) || isBtnPressed(pad, 12);
-  const down = stickY > Math.max(deadzone, 0.36) || isBtnPressed(pad, 13);
+  const rxRaw = Number(pad.axes?.[2]) || 0;
+  const ryRaw = Number(pad.axes?.[3]) || 0;
+  const rightStick = applyRadialDeadzone(rxRaw, ryRaw, deadzone);
+
+  const dpadUp = isBtnPressed(pad, 12);
+  const dpadDown = isBtnPressed(pad, 13);
+  const dpadLeft = isBtnPressed(pad, 14);
+  const dpadRight = isBtnPressed(pad, 15);
+
+  const left = stickX < -deadzone || dpadLeft;
+  const right = stickX > deadzone || dpadRight;
+  const up = stickY < -Math.max(deadzone, 0.36) || dpadUp;
+  const down = stickY > Math.max(deadzone, 0.36) || dpadDown;
 
   const btnA = isBtnPressed(pad, 0);
   const btnB = isBtnPressed(pad, 1);
@@ -129,9 +193,12 @@ export function readGamepadSnapshot(pad, deadzone = GAMEPAD_DEADZONE) {
   const btnY = isBtnPressed(pad, 3);
   const btnLB = isBtnPressed(pad, 4);
   const btnRB = isBtnPressed(pad, 5);
+  const btnLT = isBtnPressed(pad, 6);
   const btnRT = isBtnPressed(pad, 7);
   const btnSelect = isBtnPressed(pad, 8);
   const btnStart = isBtnPressed(pad, 9);
+  const btnL3 = isBtnPressed(pad, 10);
+  const btnR3 = isBtnPressed(pad, 11);
 
   const actions = {
     left,
@@ -152,18 +219,44 @@ export function readGamepadSnapshot(pad, deadzone = GAMEPAD_DEADZONE) {
     confirm: btnA,
     cancel: btnB,
     random: btnY,
+    studio: btnX,
     pause: btnStart,
     restart: btnSelect,
     tabPrev: btnLB,
     tabNext: btnRB,
   };
 
+  const raw = {
+    lx: leftStick.x,
+    ly: leftStick.y,
+    rx: rightStick.x,
+    ry: rightStick.y,
+    dpad: { up: dpadUp, down: dpadDown, left: dpadLeft, right: dpadRight },
+    a: btnA,
+    b: btnB,
+    x: btnX,
+    y: btnY,
+    lb: btnLB,
+    rb: btnRB,
+    lt: btnLT,
+    rt: btnRT,
+    l3: btnL3,
+    r3: btnR3,
+    select: btnSelect,
+    start: btnStart,
+  };
+
   const anyInput =
     Object.values(actions).some(Boolean) ||
+    btnLT ||
+    btnL3 ||
+    btnR3 ||
     btnSelect ||
-    btnStart;
+    btnStart ||
+    rightStick.x !== 0 ||
+    rightStick.y !== 0;
 
-  return { actions, nav, anyInput };
+  return { actions, nav, raw, anyInput };
 }
 
 export function triggerGamepadRumble(pattern = 14, padsOverride = null) {
@@ -196,23 +289,26 @@ export class GamepadController {
   constructor({
     onAction = null,
     onNav = null,
+    onEditorPoll = null,
     onConnectionChange = null,
     onAnyInput = null,
     getPads = null,
   } = {}) {
     this.onAction = onAction || (() => {});
     this.onNav = onNav || (() => {});
+    this.onEditorPoll = onEditorPoll || null;
     this.onConnectionChange = onConnectionChange || (() => {});
     this.onAnyInput = onAnyInput || (() => {});
     this.getPads = getPads || (() => (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : []));
 
-    this.mode = 'menu'; // 'menu' | 'game'
+    this.mode = 'menu'; // 'menu' | 'game' | 'editor'
     this.connected = false;
     this.family = 'xbox';
     this.padId = '';
+    this.lastPollMs = 0;
 
     this.prevActions = { left: false, right: false, up: false, down: false, jump: false, shoot: false, dash: false, spin: false };
-    this.prevNav = { up: false, down: false, left: false, right: false, confirm: false, cancel: false, random: false, pause: false, restart: false, tabPrev: false, tabNext: false };
+    this.prevNav = { up: false, down: false, left: false, right: false, confirm: false, cancel: false, random: false, studio: false, pause: false, restart: false, tabPrev: false, tabNext: false };
     this.repeatTimers = { up: 0, down: 0, left: 0, right: 0 };
   }
 
@@ -244,6 +340,9 @@ export class GamepadController {
   }
 
   poll(nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()) {
+    const dtMs = this.lastPollMs > 0 ? Math.max(0, Math.min(80, nowMs - this.lastPollMs)) : 16;
+    this.lastPollMs = nowMs;
+
     const pad = this.getActivePad();
     const isConn = Boolean(pad);
     const nextFamily = pad ? detectGamepadFamily(pad.id) : this.family;
@@ -272,7 +371,15 @@ export class GamepadController {
       this.onAnyInput({ family: this.family, glyphs: getGamepadGlyphs(this.family) });
     }
 
-    // Pause and Restart work as edge-triggered buttons in both modes
+    if (this.mode === 'editor') {
+      if (this.onEditorPoll) {
+        this.onEditorPoll(snap, nowMs, dtMs);
+      }
+      this.prevNav = { ...snap.nav };
+      return;
+    }
+
+    // Pause and Restart work as edge-triggered buttons in both menu and game modes
     if (snap.nav.pause && !this.prevNav.pause) {
       this.onNav('pause');
     }
@@ -303,7 +410,7 @@ export class GamepadController {
         }
       }
 
-      for (const btn of ['confirm', 'cancel', 'random', 'tabPrev', 'tabNext']) {
+      for (const btn of ['confirm', 'cancel', 'random', 'studio', 'tabPrev', 'tabNext']) {
         if (snap.nav[btn] && !this.prevNav[btn]) {
           this.onNav(btn);
         }

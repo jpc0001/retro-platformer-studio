@@ -45,6 +45,11 @@ export class LevelEditor {
     this.pendingLinkFrom = null; // { type: 'switch'|'platform'|'sign'|'warp', c, r, key }
     this.hintedContraptions = new Set();
 
+    // Console / Steam Deck hardware controller cursor state
+    this.gamepadCursor = { active: false, c: 4, r: 10 };
+    this.gamepadStrokeAction = null; // 'paint' | 'erase' | null
+    this.gamepadBoxStart = null; // { c, r } | null
+
     this.bindEvents();
   }
 
@@ -52,6 +57,9 @@ export class LevelEditor {
     this.tool = tool;
     if (tool !== 'link' && this.pendingLinkFrom) {
       this.clearLinkSelection();
+    }
+    if (tool !== 'box') {
+      this.gamepadBoxStart = null;
     }
     this.updateCursor();
   }
@@ -161,6 +169,172 @@ export class LevelEditor {
     this.panStart = null;
     this.lastCell = null;
     this.boxStart = null;
+    this.gamepadStrokeAction = null;
+    this.historyPushedForStroke = false;
+  }
+
+  ensureGamepadCursor() {
+    const p = this.store.project;
+    if (!p) return { c: 0, r: 0 };
+    const viewW = this.canvas?.clientWidth || 800;
+    const viewH = this.canvas?.clientHeight || 450;
+
+    if (!this.gamepadCursor.active) {
+      // Snap initial cursor right to the center of the current viewport
+      const centerC = Math.floor((this.camX + viewW * 0.5) / (TILE_SIZE * this.zoom));
+      const centerR = Math.floor((this.camY + viewH * 0.5) / (TILE_SIZE * this.zoom));
+      this.gamepadCursor.c = Math.max(0, Math.min(p.cols - 1, centerC));
+      this.gamepadCursor.r = Math.max(0, Math.min(p.rows - 1, centerR));
+      this.gamepadCursor.active = true;
+    } else {
+      this.gamepadCursor.c = Math.max(0, Math.min(p.cols - 1, this.gamepadCursor.c));
+      this.gamepadCursor.r = Math.max(0, Math.min(p.rows - 1, this.gamepadCursor.r));
+    }
+
+    this.hoverCell = { c: this.gamepadCursor.c, r: this.gamepadCursor.r };
+    this.onHoverCoord(this.gamepadCursor.c, this.gamepadCursor.r);
+    return { c: this.gamepadCursor.c, r: this.gamepadCursor.r };
+  }
+
+  hideGamepadCursor() {
+    if (!this.gamepadCursor.active && !this.gamepadStrokeAction && !this.gamepadBoxStart) return;
+    if (this.gamepadStrokeAction) {
+      this.endGamepadStroke();
+    }
+    this.gamepadBoxStart = null;
+    this.gamepadCursor.active = false;
+  }
+
+  scrollCursorIntoView(marginTiles = 2) {
+    if (!this.gamepadCursor.active) return;
+    const viewW = this.canvas?.clientWidth || 800;
+    const viewH = this.canvas?.clientHeight || 450;
+    const tilePx = TILE_SIZE * this.zoom;
+    const marginPx = marginTiles * tilePx;
+    const cx = this.gamepadCursor.c * tilePx;
+    const cy = this.gamepadCursor.r * tilePx;
+
+    if (cx < this.camX + marginPx) {
+      this.camX = cx - marginPx;
+    } else if (cx + tilePx > this.camX + viewW - marginPx) {
+      this.camX = cx + tilePx - viewW + marginPx;
+    }
+
+    if (cy < this.camY + marginPx) {
+      this.camY = cy - marginPx;
+    } else if (cy + tilePx > this.camY + viewH - marginPx) {
+      this.camY = cy + tilePx - viewH + marginPx;
+    }
+    this.clampCamera();
+  }
+
+  moveGamepadCursor(dc, dr) {
+    const p = this.store.project;
+    if (!p) return { c: 0, r: 0, moved: false };
+    const prev = this.ensureGamepadCursor();
+    const nextC = Math.max(0, Math.min(p.cols - 1, prev.c + dc));
+    const nextR = Math.max(0, Math.min(p.rows - 1, prev.r + dr));
+    const moved = nextC !== prev.c || nextR !== prev.r;
+
+    this.gamepadCursor.c = nextC;
+    this.gamepadCursor.r = nextR;
+    this.hoverCell = { c: nextC, r: nextR };
+    this.onHoverCoord(nextC, nextR);
+    this.scrollCursorIntoView(2);
+
+    if (moved && (this.gamepadStrokeAction === 'paint' || this.gamepadStrokeAction === 'erase')) {
+      const tile = this.gamepadStrokeAction === 'erase' ? TILES.EMPTY : this.selectedTile;
+      this.paintLine(prev.c, prev.r, nextC, nextR, tile);
+    }
+
+    return { c: nextC, r: nextR, moved };
+  }
+
+  panCameraBy(dxPx, dyPx) {
+    const p = this.store.project;
+    if (!p) return;
+    this.camX += dxPx;
+    this.camY += dyPx;
+    this.clampCamera();
+
+    if (this.gamepadCursor.active) {
+      const viewW = this.canvas?.clientWidth || 800;
+      const viewH = this.canvas?.clientHeight || 450;
+      const tilePx = TILE_SIZE * this.zoom;
+      const minC = Math.max(0, Math.ceil(this.camX / tilePx));
+      const maxC = Math.min(p.cols - 1, Math.floor((this.camX + viewW) / tilePx) - 1);
+      const minR = Math.max(0, Math.ceil(this.camY / tilePx));
+      const maxR = Math.min(p.rows - 1, Math.floor((this.camY + viewH) / tilePx) - 1);
+      if (minC <= maxC) {
+        this.gamepadCursor.c = Math.max(minC, Math.min(maxC, this.gamepadCursor.c));
+      }
+      if (minR <= maxR) {
+        this.gamepadCursor.r = Math.max(minR, Math.min(maxR, this.gamepadCursor.r));
+      }
+      this.hoverCell = { c: this.gamepadCursor.c, r: this.gamepadCursor.r };
+      this.onHoverCoord(this.gamepadCursor.c, this.gamepadCursor.r);
+    }
+  }
+
+  beginGamepadPrimary() {
+    const { c, r } = this.ensureGamepadCursor();
+    if (this.tool === 'pick') {
+      this.pickTile(c, r);
+      return 'pick';
+    }
+    if (this.tool === 'link') {
+      this.handleLinkClick(c, r);
+      return 'link';
+    }
+    if (this.tool === 'box') {
+      if (!this.gamepadBoxStart) {
+        this.gamepadBoxStart = { c, r };
+        this.onToast('Box start set — move cursor & press Paint again to fill!');
+        return 'box-start';
+      }
+      this.historyPushedForStroke = false;
+      this.fillBox(this.gamepadBoxStart, { c, r }, this.selectedTile);
+      if (this.historyPushedForStroke) {
+        this.store.notify('level-edit');
+      }
+      this.historyPushedForStroke = false;
+      this.gamepadBoxStart = null;
+      return 'box-fill';
+    }
+    if (this.tool === 'erase') {
+      this.gamepadStrokeAction = 'erase';
+      this.historyPushedForStroke = false;
+      this.paintCell(c, r, TILES.EMPTY);
+      return 'erase';
+    }
+    this.gamepadStrokeAction = 'paint';
+    this.historyPushedForStroke = false;
+    this.paintCell(c, r, this.selectedTile);
+    return 'paint';
+  }
+
+  beginGamepadErase() {
+    const { c, r } = this.ensureGamepadCursor();
+    if (this.gamepadBoxStart) {
+      this.gamepadBoxStart = null;
+      this.onToast('Box fill cancelled');
+      return 'cancel-box';
+    }
+    if (this.pendingLinkFrom) {
+      this.clearLinkSelection();
+      return 'cancel-link';
+    }
+    this.gamepadStrokeAction = 'erase';
+    this.historyPushedForStroke = false;
+    this.paintCell(c, r, TILES.EMPTY);
+    return 'erase';
+  }
+
+  endGamepadStroke() {
+    if (this.historyPushedForStroke) {
+      this.store.notify('level-edit');
+    }
+    this.gamepadStrokeAction = null;
     this.historyPushedForStroke = false;
   }
 
@@ -201,6 +375,7 @@ export class LevelEditor {
   }
 
   bindEvents() {
+    if (!this.canvas || typeof this.canvas.addEventListener !== 'function') return;
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     // Two-finger trackpad scroll to pan, smooth proportional pinch-zoom anchored at cursor
@@ -228,6 +403,7 @@ export class LevelEditor {
       if (this.canvas.classList.contains('playing-cursor')) return;
       if (this.activePointerId !== null) return; // isolate single active touch/pointer
       if (e.button > 2) return; // ignore extra mouse side buttons
+      this.hideGamepadCursor();
 
       const rect = this.canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
@@ -293,6 +469,7 @@ export class LevelEditor {
     this.canvas.addEventListener('pointermove', (e) => {
       if (this.canvas.classList.contains('playing-cursor')) return;
       if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
+      this.hideGamepadCursor();
 
       const pos = this.screenToCell(e.clientX, e.clientY);
       this.hoverCell = { c: pos.c, r: pos.r };
@@ -765,12 +942,17 @@ export class LevelEditor {
       }
     }
 
-    // Box fill live preview
-    if (this.activePointerId !== null && this.activeAction === 'box' && this.boxStart && this.hoverCell) {
-      const cMin = Math.max(0, Math.min(this.boxStart.c, this.hoverCell.c));
-      const cMax = Math.min(p.cols - 1, Math.max(this.boxStart.c, this.hoverCell.c));
-      const rMin = Math.max(0, Math.min(this.boxStart.r, this.hoverCell.r));
-      const rMax = Math.min(p.rows - 1, Math.max(this.boxStart.r, this.hoverCell.r));
+    // Box fill live preview (mouse drag OR gamepad two-corner box fill!)
+    const activeBoxOrigin =
+      (this.activePointerId !== null && this.activeAction === 'box' && this.boxStart) ||
+      (this.gamepadCursor.active && this.tool === 'box' && this.gamepadBoxStart) ||
+      null;
+
+    if (activeBoxOrigin && this.hoverCell) {
+      const cMin = Math.max(0, Math.min(activeBoxOrigin.c, this.hoverCell.c));
+      const cMax = Math.min(p.cols - 1, Math.max(activeBoxOrigin.c, this.hoverCell.c));
+      const rMin = Math.max(0, Math.min(activeBoxOrigin.r, this.hoverCell.r));
+      const rMax = Math.min(p.rows - 1, Math.max(activeBoxOrigin.r, this.hoverCell.r));
       ctx.fillStyle = 'rgba(230, 168, 37, 0.22)';
       ctx.strokeStyle = '#ffd23f';
       ctx.lineWidth = 1.5 / this.zoom;
@@ -778,8 +960,7 @@ export class LevelEditor {
       ctx.strokeRect(cMin * TILE_SIZE, rMin * TILE_SIZE, (cMax - cMin + 1) * TILE_SIZE, (rMax - rMin + 1) * TILE_SIZE);
     } else if (
       this.hoverCell &&
-      this.tool !== 'pan' &&
-      !this.spacePanning &&
+      (this.gamepadCursor.active || (this.tool !== 'pan' && !this.spacePanning)) &&
       this.hoverCell.c >= 0 &&
       this.hoverCell.c < p.cols &&
       this.hoverCell.r >= 0 &&
@@ -791,7 +972,7 @@ export class LevelEditor {
         const info = TILE_BY_ID[this.selectedTile];
         const spr = info && this.spriteRenderer.getCanvas(info.sprite);
         if (spr) {
-          ctx.globalAlpha = 0.55;
+          ctx.globalAlpha = this.gamepadCursor.active ? 0.65 : 0.55;
           if (this.selectedTile === TILES.ENEMY_BOSS) {
             ctx.drawImage(spr, x - 8, y - 16, TILE_SIZE * 2, TILE_SIZE * 2);
           } else if (this.selectedTile === TILES.MOVING_PLATFORM) {
@@ -803,10 +984,46 @@ export class LevelEditor {
           ctx.globalAlpha = 1;
         }
       }
-      ctx.strokeStyle =
-        this.tool === 'erase' ? '#ff6b66' : this.tool === 'link' ? '#73e6e0' : '#ffd23f';
-      ctx.lineWidth = 1.5 / this.zoom;
+
+      const cursorColor =
+        this.tool === 'erase' || this.gamepadStrokeAction === 'erase'
+          ? '#ff6b66'
+          : this.tool === 'link' || this.tool === 'pick'
+            ? '#73e6e0'
+            : '#ffd23f';
+
+      ctx.strokeStyle = cursorColor;
+      ctx.lineWidth = (this.gamepadCursor.active ? 1.8 : 1.5) / this.zoom;
       ctx.strokeRect(x, y, TILE_SIZE, TILE_SIZE);
+
+      // Animated high-contrast corner reticle brackets when building with a controller
+      if (this.gamepadCursor.active) {
+        const pulse = 1.6 + Math.sin(time * 7) * 0.9;
+        const arm = 4.5;
+        const x0 = x - pulse;
+        const y0 = y - pulse;
+        const x1 = x + TILE_SIZE + pulse;
+        const y1 = y + TILE_SIZE + pulse;
+
+        ctx.save();
+        ctx.strokeStyle = '#0c101b';
+        ctx.lineWidth = 3.2 / this.zoom;
+        ctx.beginPath();
+        // Top-left
+        ctx.moveTo(x0, y0 + arm); ctx.lineTo(x0, y0); ctx.lineTo(x0 + arm, y0);
+        // Top-right
+        ctx.moveTo(x1 - arm, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + arm);
+        // Bottom-left
+        ctx.moveTo(x0, y1 - arm); ctx.lineTo(x0, y1); ctx.lineTo(x0 + arm, y1);
+        // Bottom-right
+        ctx.moveTo(x1 - arm, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - arm);
+        ctx.stroke();
+
+        ctx.strokeStyle = cursorColor;
+        ctx.lineWidth = 1.8 / this.zoom;
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     ctx.restore();
