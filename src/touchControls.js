@@ -66,8 +66,8 @@ export function installNoSelectGuard(doc = typeof document !== 'undefined' ? doc
  * Pure virtual D-pad / thumbstick resolver with a generous center dead zone,
  * hysteresis to prevent edge-chatter, and clean horizontal/vertical cones.
  */
-export const DPAD_DEADZONE_ENTER = 0.34;
-export const DPAD_DEADZONE_EXIT = 0.24;
+export const DPAD_DEADZONE_ENTER = 0.25;
+export const DPAD_DEADZONE_EXIT = 0.18;
 
 export function computeDpadDirections(dx, dy, radius, prevState = null) {
   const next = { left: false, right: false, up: false, down: false };
@@ -81,23 +81,23 @@ export function computeDpadDirections(dx, dy, radius, prevState = null) {
     return next;
   }
 
-  // Horizontal run axis with slight hysteresis so sliding thumbs stay rock-steady
-  const horizEnter = radius * 0.30;
-  const horizExit = radius * 0.22;
+  // Horizontal run axis with gentle hysteresis for snappy, responsive left/right movement
+  const horizEnter = radius * 0.23;
+  const horizExit = radius * 0.16;
   const leftThresh = prevState?.left ? horizExit : horizEnter;
   const rightThresh = prevState?.right ? horizExit : horizEnter;
 
   if (dx <= -leftThresh) next.left = true;
   else if (dx >= rightThresh) next.right = true;
 
-  // Vertical axis requires a clear vertical push so running left/right never triggers accidental Up/Down
-  const vertEnter = radius * 0.42;
-  const vertExit = radius * 0.32;
+  // Vertical axis requires an intentional vertical push so running left/right avoids accidental Up/Down
+  const vertEnter = radius * 0.36;
+  const vertExit = radius * 0.27;
   const upThresh = prevState?.up ? vertExit : vertEnter;
   const downThresh = prevState?.down ? vertExit : vertEnter;
 
-  if (dy <= -upThresh && Math.abs(dy) >= Math.abs(dx) * 0.95) next.up = true;
-  else if (dy >= downThresh && Math.abs(dy) >= Math.abs(dx) * 0.95) next.down = true;
+  if (dy <= -upThresh && Math.abs(dy) >= Math.abs(dx) * 0.9) next.up = true;
+  else if (dy >= downThresh && Math.abs(dy) >= Math.abs(dx) * 0.9) next.down = true;
 
   return next;
 }
