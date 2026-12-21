@@ -10,13 +10,14 @@ import {
 
 test('virtual D-pad stays completely neutral inside the center dead zone', () => {
   const radius = 70;
+  // Enter dead zone is 70 * 0.25 = 17.5px
   const samples = [
     [0, 0],
-    [10, 0],
-    [-15, 8],
-    [0, -20],
-    [18, 12], // dist ~21.6 < 70 * 0.34 = 23.8
-    [-22, 0], // dist 22 < 23.8
+    [8, 0],
+    [-12, 6],
+    [0, -15],
+    [13, 10], // dist ~16.4 < 17.5
+    [-17, 0], // dist 17 < 17.5
   ];
   for (const [dx, dy] of samples) {
     const res = computeDpadDirections(dx, dy, radius, null);
@@ -26,12 +27,16 @@ test('virtual D-pad stays completely neutral inside the center dead zone', () =>
       `Expected neutral inside dead zone for (${dx}, ${dy})`
     );
   }
-  assert.ok(DPAD_DEADZONE_ENTER >= 0.3, 'Enter dead zone should be at least 30% of pad radius');
+  assert.ok(DPAD_DEADZONE_ENTER > 0.16 && DPAD_DEADZONE_ENTER < 0.34, 'Dead zone should sit between 0.16 and 0.34');
   assert.ok(DPAD_DEADZONE_EXIT < DPAD_DEADZONE_ENTER, 'Exit dead zone should provide hysteresis');
 });
 
 test('virtual D-pad registers clean horizontal running without accidental Up or Down', () => {
   const radius = 70;
+  // Mid-range thumb push right (20px > 17.5px) engages cleanly now
+  const gentleRight = computeDpadDirections(20, 0, radius, null);
+  assert.deepEqual(gentleRight, { left: false, right: true, up: false, down: false });
+
   // Running right with natural slight upward or downward thumb drift
   const slightUpRight = computeDpadDirections(48, -22, radius, null);
   assert.deepEqual(slightUpRight, { left: false, right: true, up: false, down: false });
@@ -45,16 +50,16 @@ test('virtual D-pad registers clean horizontal running without accidental Up or 
 
 test('virtual D-pad hysteresis prevents chatter near the dead-zone boundary and releases near center', () => {
   const radius = 70;
-  // Push right firmly past enter dead zone (23.8px)
-  const engaged = computeDpadDirections(36, 0, radius, null);
+  // Push right firmly past enter dead zone (17.5px)
+  const engaged = computeDpadDirections(30, 0, radius, null);
   assert.deepEqual(engaged, { left: false, right: true, up: false, down: false });
 
-  // Slightly pull back to 20px (between exit 16.8px and enter 23.8px): should stay engaged cleanly
-  const held = computeDpadDirections(20, 0, radius, engaged);
+  // Slightly pull back to 15px (between exit 12.6px and enter 17.5px): should stay engaged cleanly
+  const held = computeDpadDirections(15, 0, radius, engaged);
   assert.deepEqual(held, { left: false, right: true, up: false, down: false });
 
-  // Slide back into center (12px < 16.8px): returns cleanly to neutral
-  const released = computeDpadDirections(12, 0, radius, held);
+  // Slide back into center (9px < 12.6px): returns cleanly to neutral
+  const released = computeDpadDirections(9, 0, radius, held);
   assert.deepEqual(released, { left: false, right: false, up: false, down: false });
 });
 

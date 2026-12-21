@@ -300,6 +300,7 @@ export class PlatformerEngine {
       onGround: false,
       onIce: false,
       onLadder: false,
+      ridingPlatform: null,
       ladderCooldown: 0,
       dropThroughTimer: 0,
       wallDir: 0,
@@ -549,8 +550,10 @@ export class PlatformerEngine {
         plat.progress = 0;
         plat.dir = 1;
       }
-      plat.x = plat.startX + (plat.endX - plat.startX) * plat.progress;
-      plat.y = plat.startY + (plat.endY - plat.startY) * plat.progress;
+      // Smooth cosine ease at endpoints so turnaround feels silky-smooth instead of an abrupt velocity snap
+      const eased = 0.5 - 0.5 * Math.cos(plat.progress * Math.PI);
+      plat.x = plat.startX + (plat.endX - plat.startX) * eased;
+      plat.y = plat.startY + (plat.endY - plat.startY) * eased;
       plat.dx = plat.x - prevX;
       plat.dy = plat.y - prevY;
     }
@@ -635,6 +638,7 @@ export class PlatformerEngine {
     pl.capeGliding = false;
     pl.capeCharge = 0;
     pl.onLadder = false;
+    pl.ridingPlatform = null;
     pl.warpCooldown = 0.75;
     this.camX = Math.max(0, pl.x - 160);
     this.camY = Math.max(0, pl.y - 120);
@@ -676,19 +680,30 @@ export class PlatformerEngine {
     pl.squashX += (1 - pl.squashX) * Math.min(1, dt * 16);
     pl.squashY += (1 - pl.squashY) * Math.min(1, dt * 16);
 
-    // Carry player if riding a Moving Platform (use previous platform pose so fast horizontal/vertical motion never drops the hero)
-    if (pl.onGround && pl.vy >= 0 && pl.dropThroughTimer <= 0) {
-      for (const plat of this.movingPlatforms) {
-        const prevPlatX = plat.x - plat.dx;
-        const prevPlatY = plat.y - plat.dy;
-        const horizOverlap = pl.x + pl.w > prevPlatX + 1 && pl.x < prevPlatX + plat.w - 1;
-        const onTop = Math.abs(pl.y + pl.h - prevPlatY) <= 4;
-        if (horizOverlap && onTop) {
+    // Carry player strictly when explicitly riding a Moving Platform (never snags player off nearby solid ground!)
+    if (pl.ridingPlatform && pl.onGround && !pl.onLadder && pl.dropThroughTimer <= 0) {
+      const plat = pl.ridingPlatform;
+      if (this.movingPlatforms.includes(plat)) {
+        if (plat.dx !== 0) {
           pl.x += plat.dx;
-          pl.y = plat.y - pl.h;
-          this.resolvePlayerX(pl);
-          break;
+          this.resolvePlayerX(pl, plat.dx, false);
         }
+        pl.y = plat.y - pl.h;
+        if (plat.dy < 0) {
+          // If a rising platform pushes the hero's head into a solid ceiling, stop at the ceiling and detach cleanly
+          const topR = Math.floor(pl.y / TILE_SIZE);
+          const leftC = Math.floor((pl.x + 0.5) / TILE_SIZE);
+          const rightC = Math.floor((pl.x + pl.w - 0.5) / TILE_SIZE);
+          for (let c = leftC; c <= rightC; c++) {
+            if (this.isSolidTileAt(c, topR)) {
+              pl.y = (topR + 1) * TILE_SIZE;
+              pl.ridingPlatform = null;
+              break;
+            }
+          }
+        }
+      } else {
+        pl.ridingPlatform = null;
       }
     }
 
@@ -705,12 +720,14 @@ export class PlatformerEngine {
     if (pl.ladderCooldown <= 0) {
       if (nearLadder && this.input.up) {
         pl.onLadder = true;
+        pl.ridingPlatform = null;
         pl.dashTimer = 0;
         pl.capeFlying = false;
         pl.capeGliding = false;
         pl.airJumpsLeft = pl.abilities.doubleJump ? 1 : 0;
       } else if ((nearLadder || ladderBelow) && this.input.down) {
         pl.onLadder = true;
+        pl.ridingPlatform = null;
         pl.dashTimer = 0;
         pl.capeFlying = false;
         pl.capeGliding = false;
@@ -724,29 +741,23 @@ export class PlatformerEngine {
 
     // One-way platform drop-through (deliberate pure-down tap only — never drops while running sideways on touch D-pad!)
     if (this.input.downPressed && !this.input.left && !this.input.right && pl.onGround && !pl.onLadder) {
-      const botR = Math.floor((pl.y + pl.h + 1) / TILE_SIZE);
-      const leftC = Math.floor((pl.x + 0.5) / TILE_SIZE);
-      const rightC = Math.floor((pl.x + pl.w - 0.5) / TILE_SIZE);
-      let standingOnlyOneWay = false;
-      for (let c = leftC; c <= rightC; c++) {
-        if (this.isSolidTileAt(c, botR)) {
-          standingOnlyOneWay = false;
-          break;
-        }
-        if (ONEWAY_TILES.has(this.tileAt(c, botR))) standingOnlyOneWay = true;
-      }
+      let standingOnlyOneWay = Boolean(pl.ridingPlatform);
       if (!standingOnlyOneWay) {
-        // Also allow dropping through moving platforms
-        for (const plat of this.movingPlatforms) {
-          if (pl.x + pl.w > plat.x && pl.x < plat.x + plat.w && Math.abs(pl.y + pl.h - plat.y) <= 4) {
-            standingOnlyOneWay = true;
+        const botR = Math.floor((pl.y + pl.h + 1) / TILE_SIZE);
+        const leftC = Math.floor((pl.x + 0.5) / TILE_SIZE);
+        const rightC = Math.floor((pl.x + pl.w - 0.5) / TILE_SIZE);
+        for (let c = leftC; c <= rightC; c++) {
+          if (this.isSolidTileAt(c, botR)) {
+            standingOnlyOneWay = false;
             break;
           }
+          if (ONEWAY_TILES.has(this.tileAt(c, botR))) standingOnlyOneWay = true;
         }
       }
       if (standingOnlyOneWay) {
         pl.dropThroughTimer = 0.2;
         pl.onGround = false;
+        pl.ridingPlatform = null;
         pl.y += 2;
       }
     }
@@ -826,6 +837,7 @@ export class PlatformerEngine {
       pl.vx = pl.facing * phys.runSpeed * 2.35;
       pl.vy = 0;
       pl.onLadder = false;
+      pl.ridingPlatform = null;
       pl.capeFlying = false;
       pl.capeGliding = false;
       pl.jumpCuttable = false;
@@ -966,6 +978,7 @@ export class PlatformerEngine {
         pl.vy = capeTakeoff ? -phys.jumpPower * 1.24 : -phys.jumpPower;
         pl.onGround = false;
         pl.onLadder = false;
+        pl.ridingPlatform = null;
         pl.dashTimer = 0;
         pl.coyoteTimer = 0;
         pl.jumpBufferTimer = 0;
@@ -1041,16 +1054,52 @@ export class PlatformerEngine {
     pl.prevVy = pl.vy;
 
     // Move & Collide X (check Key Door unlock before solid stop!)
-    pl.x += pl.vx * dt;
-    this.resolvePlayerX(pl);
+    const stepX = pl.vx * dt;
+    pl.x += stepX;
+    this.resolvePlayerX(pl, stepX, true);
 
     // Move & Collide Y
     const wasOnGround = pl.onGround;
     const prevBottom = pl.y + pl.h;
-    pl.y += pl.vy * dt;
-    pl.onGround = false;
-    pl.onIce = false;
-    this.resolvePlayerY(pl, prevBottom);
+
+    if (pl.ridingPlatform && pl.vy >= 0 && pl.dropThroughTimer <= 0 && !pl.onLadder) {
+      const plat = pl.ridingPlatform;
+      const stillOverPlat = pl.x + pl.w > plat.x && pl.x < plat.x + plat.w;
+      if (stillOverPlat) {
+        pl.y = plat.y - pl.h;
+        pl.vy = 0;
+        pl.onGround = true;
+        pl.onIce = false;
+
+        // If the platform descends into solid ground, hand the hero off cleanly onto the solid floor
+        const botR = Math.floor((pl.y + pl.h - 0.01) / TILE_SIZE);
+        const leftC = Math.floor((pl.x + 0.5) / TILE_SIZE);
+        const rightC = Math.floor((pl.x + pl.w - 0.5) / TILE_SIZE);
+        for (let c = leftC; c <= rightC; c++) {
+          if (this.isSolidTileAt(c, botR)) {
+            const tileTop = botR * TILE_SIZE;
+            if (tileTop <= plat.y + 0.5) {
+              pl.y = tileTop - pl.h;
+              pl.ridingPlatform = null;
+              break;
+            }
+          }
+        }
+      } else {
+        // Walked cleanly off the edge of the moving platform
+        pl.ridingPlatform = null;
+        pl.y += pl.vy * dt;
+        pl.onGround = false;
+        pl.onIce = false;
+        this.resolvePlayerY(pl, prevBottom);
+      }
+    } else {
+      pl.ridingPlatform = null;
+      pl.y += pl.vy * dt;
+      pl.onGround = false;
+      pl.onIce = false;
+      this.resolvePlayerY(pl, prevBottom);
+    }
 
     if (!wasOnGround && pl.onGround) {
       pl.squashX = 1.22;
@@ -1083,27 +1132,27 @@ export class PlatformerEngine {
     }
   }
 
-  resolvePlayerX(pl) {
+  resolvePlayerX(pl, moveX = pl.vx, zeroVxOnHit = true) {
     const topR = Math.floor(pl.y / TILE_SIZE);
     const botR = Math.floor((pl.y + pl.h - 0.01) / TILE_SIZE);
 
-    if (pl.vx > 0) {
+    if (moveX > 0) {
       const rightC = Math.floor((pl.x + pl.w) / TILE_SIZE);
       for (let r = topR; r <= botR; r++) {
         if (this.tileAt(rightC, r) === TILES.KEY_DOOR && this.tryOpenKeyDoor(rightC, r)) continue;
         if (this.isSolidTileAt(rightC, r)) {
           pl.x = rightC * TILE_SIZE - pl.w;
-          pl.vx = 0;
+          if (zeroVxOnHit) pl.vx = 0;
           break;
         }
       }
-    } else if (pl.vx < 0) {
+    } else if (moveX < 0) {
       const leftC = Math.floor(pl.x / TILE_SIZE);
       for (let r = topR; r <= botR; r++) {
         if (this.tileAt(leftC, r) === TILES.KEY_DOOR && this.tryOpenKeyDoor(leftC, r)) continue;
         if (this.isSolidTileAt(leftC, r)) {
           pl.x = (leftC + 1) * TILE_SIZE;
-          pl.vx = 0;
+          if (zeroVxOnHit) pl.vx = 0;
           break;
         }
       }
@@ -1137,6 +1186,7 @@ export class PlatformerEngine {
               pl.y = tileTop - pl.h;
               pl.vy = 0;
               pl.onGround = true;
+              pl.ridingPlatform = null;
               landed = true;
             }
             if (t === TILES.ICE) pl.onIce = true;
@@ -1155,12 +1205,13 @@ export class PlatformerEngine {
       if (!landed && pl.dropThroughTimer <= 0) {
         for (const plat of this.movingPlatforms) {
           const prevPlatY = plat.y - plat.dy;
-          const horizOverlap = pl.x + pl.w > plat.x + 1 && pl.x < plat.x + plat.w - 1;
+          const horizOverlap = pl.x + pl.w > plat.x && pl.x < plat.x + plat.w;
           const maxTop = Math.max(prevPlatY, plat.y);
           if (horizOverlap && prevBottom <= maxTop + 4 && newBottom >= plat.y - 0.5) {
             pl.y = plat.y - pl.h;
             pl.vy = 0;
             pl.onGround = true;
+            pl.ridingPlatform = plat;
             landed = true;
             break;
           }
@@ -1371,6 +1422,7 @@ export class PlatformerEngine {
           pl.vy = -this.project.physics.jumpPower * 1.48;
           pl.onGround = false;
           pl.onLadder = false;
+          pl.ridingPlatform = null;
           pl.dashTimer = 0;
           pl.coyoteTimer = 0;
           pl.jumpCuttable = false;
@@ -1414,6 +1466,7 @@ export class PlatformerEngine {
     pl.hp -= amount;
     pl.dashTimer = 0;
     pl.onLadder = false;
+    pl.ridingPlatform = null;
     pl.jumpCuttable = false;
     this.sfx('hurt');
     this.onHaptic(22);
@@ -1897,8 +1950,10 @@ export class PlatformerEngine {
       ctx.restore();
 
       if (platSpr) {
-        ctx.drawImage(platSpr, Math.floor(plat.x), Math.floor(plat.y));
-        ctx.drawImage(platSpr, Math.floor(plat.x + TILE_SIZE), Math.floor(plat.y));
+        const px = Math.round(plat.x);
+        const py = Math.round(plat.y);
+        ctx.drawImage(platSpr, px, py);
+        ctx.drawImage(platSpr, px + TILE_SIZE, py);
       }
     }
 
@@ -1951,7 +2006,14 @@ export class PlatformerEngine {
       const heroSpr = this.spriteRenderer.getCanvas(heroKey) || this.spriteRenderer.getCanvas('hero_idle');
       if (heroSpr) {
         ctx.save();
-        ctx.translate(Math.floor(pl.x + pl.w / 2), Math.floor(pl.y + pl.h));
+        // Pixel-lock hero to moving platform when riding so there is zero 1px sub-pixel shimmer!
+        let drawX = Math.round(pl.x + pl.w / 2);
+        let drawY = Math.round(pl.y + pl.h);
+        if (pl.ridingPlatform) {
+          drawX = Math.round(pl.ridingPlatform.x) + Math.round(pl.x - pl.ridingPlatform.x + pl.w / 2);
+          drawY = Math.round(pl.ridingPlatform.y);
+        }
+        ctx.translate(drawX, drawY);
         ctx.scale(pl.facing * pl.squashX, pl.squashY);
 
         // Dynamic flowing SNES Golden Cape behind hero (works with any custom Hero pixel art!)

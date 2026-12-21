@@ -179,3 +179,60 @@ test('pressing Up does NOT jump on ground, climbs ladders, and Jump button jumps
   assert.equal(eng.player.onLadder, true, 'Pressing Up on a ladder should still climb');
   assert.ok(eng.player.y < beforeClimbY - 16, 'Player should climb upward on ladder');
 });
+
+test('walking and jumping on a moving platform is smooth with zero onGround flicker or vertical jitter', () => {
+  const proj = createNewProject('blank');
+  const room = proj.rooms[0];
+  for (let r = 0; r < room.rows; r++) {
+    for (let c = 0; c < room.cols; c++) {
+      room.grid[r][c] = TILES.EMPTY;
+    }
+  }
+  // Wide diagonal moving platform
+  room.grid[14][10] = TILES.MOVING_PLATFORM;
+  room.contraptions.platforms['10,14'] = { endC: 22, endR: 10, speed: 70 };
+  room.grid[13][10] = TILES.SPAWN;
+
+  const eng = makeEngine();
+  eng.start(proj, 0);
+  stepFrames(eng, 15);
+  const plat = eng.movingPlatforms[0];
+  assert.equal(eng.player.ridingPlatform, plat, 'Player should attach explicitly to moving platform');
+
+  // Stand still for 40 frames: onGround MUST stay true every single frame with zero vertical offset
+  for (let i = 0; i < 40; i++) {
+    eng.update(1 / 60);
+    assert.equal(eng.player.onGround, true, `Frame ${i}: onGround must not flicker while riding`);
+    assert.equal(eng.player.ridingPlatform, plat, `Frame ${i}: ridingPlatform must remain locked`);
+    assert.ok(Math.abs(eng.player.y + eng.player.h - plat.y) < 0.001, `Frame ${i}: feet must stay exact on platform top`);
+  }
+
+  // Walk smoothly right and then left while on the moving platform
+  const relStart = eng.player.x - plat.x;
+  eng.setKey('right', true);
+  for (let i = 0; i < 10; i++) {
+    eng.update(1 / 60);
+    assert.equal(eng.player.onGround, true, `Walk-right frame ${i}: must stay grounded smoothly`);
+  }
+  const relAfterRight = eng.player.x - plat.x;
+  assert.ok(relAfterRight > relStart + 4, 'Walking right on moving platform should advance relative to platform');
+
+  eng.setKey('right', false);
+  eng.setKey('left', true);
+  for (let i = 0; i < 18; i++) {
+    eng.update(1 / 60);
+    assert.equal(eng.player.onGround, true, `Walk-left frame ${i}: must stay grounded smoothly`);
+  }
+  const relAfterLeft = eng.player.x - plat.x;
+  assert.ok(relAfterLeft < relAfterRight - 2, 'Walking left on moving platform should move left relative to platform');
+  eng.setKey('left', false);
+
+  // Jump cleanly off the moving platform on the very first press
+  const preJumpY = eng.player.y;
+  eng.setKey('jump', true);
+  eng.update(1 / 60);
+  assert.equal(eng.player.ridingPlatform, null, 'Jumping must detach from moving platform immediately');
+  assert.equal(eng.player.onGround, false, 'Jumping must lift off moving platform immediately');
+  stepFrames(eng, 8);
+  assert.ok(eng.player.y < preJumpY - 12, 'Player should rise cleanly after jumping off moving platform');
+});

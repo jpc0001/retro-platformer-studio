@@ -954,8 +954,8 @@ kbd {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 24%;
-  height: 24%;
+  width: 20%;
+  height: 20%;
   transform: translate(-50%, -50%);
   border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, #202530, #141821);
