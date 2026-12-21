@@ -870,7 +870,7 @@ kbd {
   bottom: 0;
   display: flex;
   flex-direction: column;
-  padding: 0 calc(18px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
+  padding: 0 calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
   pointer-events: none;
   z-index: 14;
   touch-action: none;
@@ -881,7 +881,7 @@ kbd {
   display: none;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
   padding: 0 4px;
 }
 
@@ -907,17 +907,17 @@ kbd {
 
 .touch-pad-row {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   width: 100%;
-  gap: 16px;
+  gap: 10px;
 }
 
 /* Continuous Sliding Cross D-Pad */
 .sliding-dpad {
   position: relative;
-  width: 138px;
-  height: 138px;
+  width: 164px;
+  height: 164px;
   border-radius: 50%;
   background: rgba(16, 19, 27, 0.62);
   border: 2px solid rgba(255, 255, 255, 0.14);
@@ -933,7 +933,7 @@ kbd {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  border-radius: 8px;
+  border-radius: 10px;
   background: #282e3c;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 3px 0 rgba(0, 0, 0, 0.5);
@@ -941,21 +941,21 @@ kbd {
 }
 
 .dpad-v {
-  width: 42px;
-  height: 112px;
+  width: 31%;
+  height: 82%;
 }
 
 .dpad-h {
-  width: 112px;
-  height: 42px;
+  width: 82%;
+  height: 31%;
 }
 
 .dpad-pivot {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 34px;
-  height: 34px;
+  width: 24%;
+  height: 24%;
   transform: translate(-50%, -50%);
   border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, #202530, #141821);
@@ -966,21 +966,21 @@ kbd {
 
 .dpad-dir {
   position: absolute;
-  width: 34px;
-  height: 34px;
+  width: 26%;
+  height: 26%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
-  color: rgba(242, 239, 231, 0.55);
+  font-size: 15px;
+  color: rgba(242, 239, 231, 0.58);
   pointer-events: none;
   transition: color 0.06s ease, transform 0.06s ease;
 }
 
-.dpad-dir-up    { top: 12px; left: 50%; transform: translateX(-50%); }
-.dpad-dir-down  { bottom: 12px; left: 50%; transform: translateX(-50%); }
-.dpad-dir-left  { left: 12px; top: 50%; transform: translateY(-50%); }
-.dpad-dir-right { right: 12px; top: 50%; transform: translateY(-50%); }
+.dpad-dir-up    { top: 7%; left: 50%; transform: translateX(-50%); }
+.dpad-dir-down  { bottom: 7%; left: 50%; transform: translateX(-50%); }
+.dpad-dir-left  { left: 7%; top: 50%; transform: translateY(-50%); }
+.dpad-dir-right { right: 7%; top: 50%; transform: translateY(-50%); }
 
 .dpad-dir.active {
   color: var(--accent-amber);
@@ -991,7 +991,7 @@ kbd {
 .touch-actions {
   display: flex;
   align-items: flex-end;
-  gap: 12px;
+  gap: 10px;
   pointer-events: auto;
   touch-action: none;
 }
@@ -1006,14 +1006,14 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 60px;
-  height: 60px;
+  width: 68px;
+  height: 68px;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.24);
   background: rgba(24, 28, 38, 0.8);
   color: #fff;
   font-family: var(--font-pixel);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.03em;
   backdrop-filter: blur(4px);
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.22), 0 4px 0 rgba(0, 0, 0, 0.5);
@@ -1029,9 +1029,9 @@ kbd {
 }
 
 .touch-btn.action-a {
-  width: 74px;
-  height: 74px;
-  font-size: 12px;
+  width: 86px;
+  height: 86px;
+  font-size: 13px;
   background: linear-gradient(180deg, rgba(235, 78, 72, 0.9) 0%, rgba(196, 46, 41, 0.92) 100%);
 }
 
@@ -1071,7 +1071,7 @@ kbd {
   }
 
   .studio-shell.handheld-playing .stage-container {
-    flex: 1 1 54%;
+    flex: 1 1 52%;
     border-bottom: 3px solid #090b10;
   }
 
@@ -1081,10 +1081,10 @@ kbd {
     left: auto;
     right: auto;
     flex: 0 0 auto;
-    min-height: 235px;
+    min-height: 248px;
     justify-content: space-between;
     pointer-events: auto;
-    padding: 12px calc(22px + env(safe-area-inset-right)) calc(22px + env(safe-area-inset-bottom)) calc(22px + env(safe-area-inset-left));
+    padding: 10px calc(8px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
     background: linear-gradient(180deg, #252b38 0%, #191d27 100%);
     border-top: 1px solid rgba(255, 255, 255, 0.1);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
@@ -1094,15 +1094,43 @@ kbd {
     display: flex;
   }
 
+  .studio-shell.handheld-playing .touch-pad-row,
+  .play-view #player-touch-controls .touch-pad-row {
+    align-items: center;
+  }
+
   .studio-shell.handheld-playing .sliding-dpad {
-    width: 152px;
-    height: 152px;
+    width: 174px;
+    height: 174px;
     background: #141822;
   }
 
+  .studio-shell.handheld-playing .touch-btn {
+    width: 68px;
+    height: 68px;
+  }
+
   .studio-shell.handheld-playing .touch-btn.action-a {
-    width: 80px;
-    height: 80px;
+    width: 90px;
+    height: 90px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 360px) and (orientation: portrait) {
+  .studio-shell.handheld-playing .sliding-dpad {
+    width: 158px;
+    height: 158px;
+  }
+
+  .studio-shell.handheld-playing .touch-btn {
+    width: 60px;
+    height: 60px;
+  }
+
+  .studio-shell.handheld-playing .touch-btn.action-a {
+    width: 82px;
+    height: 82px;
   }
 }
 
@@ -1145,17 +1173,25 @@ kbd {
   }
 
   .studio-shell.handheld-playing .touch-controls {
-    padding: 0 calc(20px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left));
+    padding: 0 calc(6px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left));
   }
 
   .studio-shell.handheld-playing .sliding-dpad {
-    width: 126px;
-    height: 126px;
+    width: 158px;
+    height: 158px;
     opacity: 0.88;
   }
 
   .studio-shell.handheld-playing .touch-btn {
+    width: 66px;
+    height: 66px;
     opacity: 0.88;
+  }
+
+  .studio-shell.handheld-playing .touch-btn.action-a {
+    width: 84px;
+    height: 84px;
+    opacity: 0.92;
   }
 }
 
