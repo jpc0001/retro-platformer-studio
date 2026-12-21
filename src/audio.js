@@ -142,6 +142,51 @@ export class RetroAudio {
       return;
     }
 
+    // Classic NES/SNES descending defeat jingle for the death cutscene
+    if (key === 'death') {
+      const notes = [440, 415.3, 392, 349.2, 246.9];
+      const offsets = [0, 0.11, 0.22, 0.34, 0.47];
+      const totalDur = 0.78;
+
+      const lead = ctx.createOscillator();
+      const bass = ctx.createOscillator();
+      const bassGain = ctx.createGain();
+      lead.type = 'square';
+      bass.type = 'triangle';
+      bassGain.gain.value = 0.55;
+
+      notes.forEach((freq, idx) => {
+        const t = now + offsets[idx];
+        const safeFreq = clampFinite(freq, 40, maxFreq, 320);
+        lead.frequency.setValueAtTime(safeFreq, t);
+        bass.frequency.setValueAtTime(clampFinite(safeFreq * 0.5, 40, maxFreq, 160), t);
+      });
+      // Slight downward pitch droop on the final note for retro arcade drama
+      lead.frequency.exponentialRampToValueAtTime(196, now + totalDur);
+      bass.frequency.exponentialRampToValueAtTime(98, now + totalDur);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.24, now + 0.012);
+      gain.gain.setValueAtTime(0.22, now + 0.52);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + totalDur);
+
+      lead.connect(gain);
+      bass.connect(bassGain);
+      bassGain.connect(gain);
+
+      lead.onended = () => {
+        lead.disconnect();
+        bass.disconnect();
+        bassGain.disconnect();
+        gain.disconnect();
+      };
+      lead.start(now);
+      bass.start(now);
+      lead.stop(now + totalDur + 0.01);
+      bass.stop(now + totalDur + 0.01);
+      return;
+    }
+
     // Classic 2-tone coin chime
     if (key === 'coin') {
       const osc = ctx.createOscillator();

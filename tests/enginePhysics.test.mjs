@@ -236,3 +236,104 @@ test('walking and jumping on a moving platform is smooth with zero onGround flic
   stepFrames(eng, 8);
   assert.ok(eng.player.y < preJumpY - 12, 'Player should rise cleanly after jumping off moving platform');
 });
+
+test('fatal damage plays retro death cutscene with cause message, Mario death hop, paused timer, and clean respawn', () => {
+  const playedSounds = [];
+  const proj = createNewProject('blank');
+  const room = proj.rooms[0];
+  for (let r = 0; r < room.rows; r++) {
+    for (let c = 0; c < room.cols; c++) {
+      room.grid[r][c] = TILES.EMPTY;
+    }
+  }
+  for (let c = 1; c <= 20; c++) {
+    room.grid[16][c] = TILES.GRASS;
+  }
+  room.grid[15][4] = TILES.SPAWN;
+  room.grid[15][10] = TILES.CHECKPOINT;
+  room.grid[16][14] = TILES.LAVA;
+
+  const eng = new PlatformerEngine({
+    spriteRenderer: dummyRenderer,
+    audio: { play(key) { playedSounds.push(key); }, ensureContext() {} },
+    onWin() {},
+    onPickup() {},
+    onAbilityChange() {},
+    onHaptic() {},
+  });
+  eng.start(proj, 0);
+  stepFrames(eng, 15);
+
+  // Activate checkpoint first, then step into lava
+  eng.player.x = 10 * TILE_SIZE + 2;
+  stepFrames(eng, 2);
+  assert.ok(eng.activeCheckpoint, 'Checkpoint should activate');
+
+  const elapsedBeforeDeath = eng.elapsed;
+  const deathX = 14 * TILE_SIZE + 2;
+  eng.player.x = deathX;
+  eng.player.y = 15 * TILE_SIZE + 4;
+  stepFrames(eng, 2);
+
+  // Must NOT abruptly teleport on frame 0 — must enter deathCutscene!
+  assert.ok(eng.deathCutscene, 'Fatal lava hit must trigger deathCutscene');
+  assert.equal(eng.deathCutscene.cause, 'lava');
+  assert.equal(eng.deathCutscene.title, 'MELTED IN MAGMA!');
+  assert.equal(eng.deathCutscene.respawnLabel, 'Returning to Save Beacon...');
+  assert.ok(playedSounds.includes('death'), 'Must trigger descending 8-bit death jingle');
+  assert.equal(eng.player.hp, 0, 'HUD hearts should show 0 HP during death cutscene');
+  assert.equal(eng.hurtPlayer(99, 'pit'), false, 'Double-kill calls during cutscene must be ignored');
+
+  // Freeze-frame phase (~0.15s in): world paused, hero has not hopped yet
+  const startHeroY = eng.deathCutscene.heroY;
+  stepFrames(eng, 9);
+  assert.equal(eng.deathCutscene.hopStarted, false, 'Hero should hold briefly in freeze-frame before hopping');
+  assert.equal(eng.deathCutscene.heroY, startHeroY);
+
+  // Hop phase (~0.45s in): hero arcs upward and spins while elapsed timer stays frozen
+  stepFrames(eng, 18);
+  assert.equal(eng.deathCutscene.hopStarted, true, 'Hero should start classic death hop after freeze-frame');
+  assert.ok(eng.deathCutscene.heroY < startHeroY - 12, 'Hero should arc upward at start of death hop');
+  assert.ok(Math.abs(eng.deathCutscene.heroSpin) > 0.5, 'Hero should spin during tumble');
+  assert.ok(eng.elapsed - elapsedBeforeDeath < 0.06, 'Course timer must pause while death cutscene plays');
+
+  // Let cutscene finish (total ~1.75s) -> clean respawn at checkpoint with full HP and fade-in curtain!
+  stepFrames(eng, 78);
+  assert.equal(eng.deathCutscene, null, 'Death cutscene should finish cleanly');
+  assert.equal(eng.player.x, eng.activeCheckpoint.x, 'Hero should respawn at activated checkpoint X');
+  assert.equal(eng.player.y, eng.activeCheckpoint.y, 'Hero should respawn at activated checkpoint Y');
+  assert.equal(eng.player.hp, eng.player.maxHp, 'Hero should respawn with full HP');
+  assert.ok(eng.respawnFadeTimer > 0, 'Respawn should trigger brief smooth fade-in curtain');
+
+  // Fade-in curtain should finish cleanly within 0.35s
+  stepFrames(eng, 22);
+  assert.equal(eng.respawnFadeTimer, 0, 'Respawn fade-in curtain should decay to 0');
+});
+
+test('pressing Jump after skipReadyAt fast-forwards death cutscene into respawn fade', () => {
+  const proj = createNewProject('blank');
+  const eng = makeEngine();
+  eng.start(proj, 0);
+  stepFrames(eng, 10);
+
+  eng.hurtPlayer(99, 'pit');
+  assert.ok(eng.deathCutscene);
+  assert.equal(eng.deathCutscene.title, 'FELL INTO THE ABYSS!');
+  assert.equal(eng.deathCutscene.respawnLabel, 'Returning to Start...');
+
+  // Advance past skipReadyAt (0.58s -> ~38 frames)
+  stepFrames(eng, 38);
+  assert.ok(eng.deathCutscene.timer >= eng.deathCutscene.skipReadyAt);
+  assert.ok(eng.deathCutscene.timer < eng.deathCutscene.fadeStart);
+
+  // Tap Jump -> should immediately jump to fadeStart and finish shortly after
+  eng.setKey('jump', true);
+  eng.update(1 / 60);
+  eng.setKey('jump', false);
+  assert.ok(eng.deathCutscene.timer >= eng.deathCutscene.fadeStart, 'Jump press should skip straight to fade transition');
+
+  stepFrames(eng, 25);
+  assert.equal(eng.deathCutscene, null, 'Skipped cutscene should finish respawn quickly');
+  assert.equal(eng.player.hp, eng.player.maxHp);
+});
+
