@@ -20,6 +20,11 @@ android/app/build/
 android/app/src/main/assets/www/
 android/build/
 
+# Desktop / Steam Electron build outputs & synced assets
+desktop/node_modules/
+desktop/dist/
+desktop/www/
+
 # Logs
 *.log
 npm-debug.log*

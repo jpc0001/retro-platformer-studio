@@ -37,6 +37,8 @@
         </div>
 
         <div class="lobby-header-actions">
+          <span id="gamepad-status-pill" class="gamepad-status-pill hidden" role="status" aria-live="polite">🎮 Controller Ready</span>
+
           <button id="btn-random-level" class="play-btn random-btn" type="button" title="Jump straight into a random level">
             <span aria-hidden="true">🎲</span>
             <span class="random-btn-label">RANDOM LEVEL</span>
@@ -51,6 +53,11 @@
             <span aria-hidden="true">✎</span>
             <span class="studio-link-label">Studio</span>
           </a>
+
+          <button id="btn-lobby-quit" class="action-btn quit-desktop-btn hidden" type="button" title="Quit Retro Arcade">
+            <span aria-hidden="true">⏻</span>
+            <span class="studio-link-label">Quit</span>
+          </button>
         </div>
       </header>
 
@@ -112,6 +119,14 @@
         <p id="lobby-status" class="mono-readout storage-readout lobby-status">Loading levels...</p>
         <div id="lobby-grid" class="lobby-grid" aria-label="Playable levels"></div>
       </div>
+
+      <!-- Controller Navigation Footer (auto-shown when a hardware gamepad is connected) -->
+      <div id="lobby-gamepad-bar" class="lobby-gamepad-bar hidden" aria-label="Controller menu prompts">
+        <span class="control-pill"><kbd>D-Pad</kbd> Browse</span>
+        <span class="control-pill"><kbd id="gp-lobby-confirm">A</kbd> Play</span>
+        <span class="control-pill"><kbd id="gp-lobby-random">Y</kbd> Random Level</span>
+        <span class="control-pill"><kbd id="gp-lobby-tabs">LB / RB</kbd> Switch Tab</span>
+      </div>
     </section>
 
     <!-- ===================== FULLSCREEN GAMEPLAY VIEW ===================== -->
@@ -159,6 +174,20 @@
           <span class="pickup-desc" id="player-pickup-desc">New ability unlocked</span>
         </div>
 
+        <div id="player-pause-overlay" class="play-overlay hidden" role="dialog" aria-modal="true" aria-label="Game Paused">
+          <div class="overlay-card pause-card">
+            <div class="overlay-badge">PAUSED</div>
+            <h2 id="player-pause-title" class="overlay-title">LEVEL</h2>
+            <div class="pause-menu-actions">
+              <button id="btn-pause-resume" class="play-btn small pause-menu-btn" type="button">▶ Resume</button>
+              <button id="btn-pause-restart" class="action-btn pause-menu-btn" type="button">↻ Restart Level</button>
+              <button id="btn-pause-random" class="action-btn accent-amber pause-menu-btn" type="button">🎲 Random Level</button>
+              <button id="btn-pause-lobby" class="action-btn pause-menu-btn" type="button">☰ Level Select</button>
+              <button id="btn-pause-quit" class="action-btn danger-subtle pause-menu-btn hidden" type="button">⏻ Quit Game</button>
+            </div>
+          </div>
+        </div>
+
         <div id="player-win-overlay" class="play-overlay hidden" role="dialog" aria-modal="true">
           <div class="overlay-card">
             <div class="overlay-badge">COURSE CLEAR!</div>
@@ -204,16 +233,17 @@
         </div>
       </div>
 
-      <!-- Desktop Keyboard Hint Bar (hidden automatically on touch/mobile/APK) -->
-      <div id="player-kb-bar" class="player-kb-bar" aria-label="Keyboard controls">
-        <span class="control-pill"><kbd>←</kbd><kbd>→</kbd> Move</span>
-        <span class="control-pill"><kbd>↑</kbd><kbd>↓</kbd> Climb/Swoop</span>
-        <span class="control-pill"><kbd>Space</kbd>/<kbd>Z</kbd> Jump/Glide</span>
-        <span class="control-pill"><kbd>X</kbd>/<kbd>J</kbd> Blast</span>
-        <span class="control-pill"><kbd>C</kbd>/<kbd>Shift</kbd> Spin/Dash</span>
-        <span class="control-pill"><kbd>R</kbd> Restart</span>
-        <span class="control-pill"><kbd>F</kbd> Fullscreen</span>
-        <span class="control-pill"><kbd>Esc</kbd> Levels</span>
+      <!-- Desktop Keyboard / Controller Hint Bar (auto-switches glyphs when controller is used) -->
+      <div id="player-kb-bar" class="player-kb-bar" aria-label="Game controls">
+        <span class="control-pill"><kbd id="hint-move">←→</kbd> Move</span>
+        <span class="control-pill"><kbd id="hint-climb">↑↓</kbd> Climb/Swoop</span>
+        <span class="control-pill"><kbd id="hint-jump">Space/Z</kbd> Jump/Glide</span>
+        <span class="control-pill"><kbd id="hint-shoot">X/J</kbd> Blast</span>
+        <span class="control-pill"><kbd id="hint-spin">C/Shift</kbd> Spin/Dash</span>
+        <span class="control-pill"><kbd id="hint-restart">R</kbd> Restart</span>
+        <span class="control-pill"><kbd id="hint-pause">P</kbd> Pause</span>
+        <span class="control-pill"><kbd id="hint-full">F</kbd> Fullscreen</span>
+        <span class="control-pill"><kbd id="hint-levels">Esc</kbd> Levels</span>
       </div>
     </section>
 

@@ -688,6 +688,73 @@
   }
 }
 
+/* ===================== Full Controller / Steam Console UI ===================== */
+.gamepad-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(44, 163, 108, 0.2);
+  border: 1px solid rgba(44, 163, 108, 0.55);
+  color: #9ff5cb;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.quit-desktop-btn {
+  background: rgba(222, 63, 58, 0.18);
+  border-color: rgba(222, 63, 58, 0.45);
+  color: #ffb2af;
+}
+
+.lobby-gamepad-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 6px 14px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+.pause-card {
+  min-width: 280px;
+  max-width: 340px;
+}
+
+.pause-menu-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+}
+
+.pause-menu-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.arcade-card.gp-focused {
+  border-color: var(--accent-amber) !important;
+  box-shadow: 0 0 0 2px var(--accent-amber), 0 10px 26px rgba(230, 168, 37, 0.28) !important;
+  transform: translateY(-2px);
+}
+
+.pause-menu-btn.gp-focused,
+#player-win-overlay button.gp-focused {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+  box-shadow: 0 0 14px rgba(230, 168, 37, 0.45);
+  filter: brightness(1.1);
+}
+
 /* Hide keyboard hints on any coarse-pointer touch device */
 @media (pointer: coarse) {
   .player-kb-bar,
