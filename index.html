@@ -363,6 +363,41 @@
               <span id="pickup-toast-title" class="pickup-title">ARM CANNON ACQUIRED!</span>
               <span id="pickup-toast-desc" class="pickup-desc">Tap FIRE (or X / J) to blast enemies &amp; cracked blocks</span>
             </div>
+
+            <!-- Console Controller Tile Palette Drawer (X / Square / Y) -->
+            <div id="gp-palette-overlay" class="play-overlay gp-builder-overlay hidden" role="dialog" aria-label="Controller Tile Palette">
+              <div class="overlay-card gp-palette-card">
+                <div class="gp-palette-header">
+                  <div>
+                    <span class="overlay-badge">CONTROLLER PALETTE</span>
+                    <h2 id="gp-palette-title" class="gp-palette-title">Terrain</h2>
+                  </div>
+                  <span id="gp-palette-selected-name" class="gp-palette-focused">Grass Ground</span>
+                </div>
+                <div id="gp-palette-tabs" class="gp-palette-tabs" role="tablist" aria-label="Tile Categories"></div>
+                <div id="gp-palette-grid" class="gp-palette-grid" role="listbox" aria-label="Tiles"></div>
+                <div class="gp-overlay-hints">
+                  <span class="control-pill"><kbd>D-Pad</kbd> Select</span>
+                  <span class="control-pill"><kbd id="gp-pal-tabs-hint">LB / RB</kbd> Category</span>
+                  <span class="control-pill"><kbd id="gp-pal-confirm-hint">A</kbd> Pick Tile</span>
+                  <span class="control-pill"><kbd id="gp-pal-cancel-hint">B</kbd> Close</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Console Studio Quick Menu Overlay (View / Select) -->
+            <div id="gp-studio-menu" class="play-overlay gp-builder-overlay hidden" role="dialog" aria-label="Controller Studio Menu">
+              <div class="overlay-card gp-menu-card">
+                <div class="overlay-badge">STUDIO MENU</div>
+                <h2 class="gp-menu-title">LEVEL BUILDER</h2>
+                <div id="gp-studio-menu-list" class="gp-menu-list" role="menu"></div>
+                <div class="gp-overlay-hints">
+                  <span class="control-pill"><kbd>↑↓</kbd> Navigate</span>
+                  <span class="control-pill"><kbd id="gp-menu-confirm-hint">A</kbd> Select</span>
+                  <span class="control-pill"><kbd id="gp-menu-cancel-hint">B</kbd> Close</span>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Bottom Multi-Room World Strip (Phase 2) -->
@@ -374,6 +409,23 @@
               <button id="btn-room-dup" class="room-action-btn" title="Duplicate active room">⧉ Copy</button>
               <button id="btn-room-rename" class="room-action-btn" title="Rename active room">✎ Rename</button>
               <button id="btn-room-delete" class="room-action-btn danger-subtle" title="Delete active room">✕</button>
+            </div>
+          </div>
+
+          <!-- Console Level Builder Controller Prompt Bar (auto-shown when gamepad is connected) -->
+          <div id="studio-gamepad-bar" class="studio-gamepad-bar hidden" role="status" aria-label="Controller level builder prompts">
+            <span id="gp-studio-status" class="gp-studio-badge">🎮 Paint · Grass Ground</span>
+            <div class="gp-studio-prompts">
+              <span class="control-pill"><kbd>D-Pad/LS</kbd> Cursor</span>
+              <span class="control-pill"><kbd>RS</kbd> Pan</span>
+              <span class="control-pill"><kbd id="gp-ed-paint">A</kbd> Paint</span>
+              <span class="control-pill"><kbd id="gp-ed-erase">B</kbd> Erase</span>
+              <span class="control-pill"><kbd id="gp-ed-palette">X</kbd> Palette</span>
+              <span class="control-pill"><kbd id="gp-ed-tool">Y</kbd> Tool</span>
+              <span class="control-pill"><kbd id="gp-ed-tile">LB/RB</kbd> Tile</span>
+              <span class="control-pill"><kbd id="gp-ed-undo">LT/RT</kbd> Undo/Redo</span>
+              <span class="control-pill"><kbd id="gp-ed-play">Start</kbd> Playtest</span>
+              <span class="control-pill"><kbd id="gp-ed-menu">View</kbd> Menu</span>
             </div>
           </div>
 

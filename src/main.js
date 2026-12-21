@@ -31,7 +31,8 @@ import { fetchPlayableCloudLevel } from './cloudLevels.js';
 import { applyLevelKvOverrides, normalizeLevelCode } from './levelKv.js';
 import { formatClearTime, recordVerifiedClear } from './clearCheck.js';
 import { createFullscreenController } from './fullscreen.js';
-import { GamepadController } from './gamepadController.js';
+import { GamepadController, getGamepadGlyphs } from './gamepadController.js';
+import { StudioGamepadBuilder } from './studioGamepadBuilder.js';
 
 // Core singletons
 const store = new ProjectStore();
@@ -210,6 +211,214 @@ const engine = new PlatformerEngine({
   },
 });
 
+const studioGamepadBar = document.getElementById('studio-gamepad-bar');
+const gpStudioStatusEl = document.getElementById('gp-studio-status');
+const gpPaletteOverlay = document.getElementById('gp-palette-overlay');
+const gpPaletteTitleEl = document.getElementById('gp-palette-title');
+const gpPaletteSelectedNameEl = document.getElementById('gp-palette-selected-name');
+const gpPaletteTabsEl = document.getElementById('gp-palette-tabs');
+const gpPaletteGridEl = document.getElementById('gp-palette-grid');
+const gpStudioMenuOverlay = document.getElementById('gp-studio-menu');
+const gpStudioMenuListEl = document.getElementById('gp-studio-menu-list');
+
+const TOOL_LABELS = {
+  paint: 'Paint',
+  box: 'Box Fill',
+  erase: 'Erase',
+  pick: 'Pick Tile',
+  link: 'Link Wire',
+  pan: 'Pan',
+};
+
+let studioBuilder = null;
+let studioGamepadVisible = false;
+
+function isAnyStudioModalOpen() {
+  const shareOpen = Boolean(shareModal && !shareModal.classList.contains('hidden'));
+  const gamesEl = document.getElementById('games-modal');
+  const arcadeEl = document.getElementById('arcade-modal');
+  const gamesOpen = Boolean(gamesEl && !gamesEl.classList.contains('hidden'));
+  const cloudOpen = Boolean(arcadeEl && !arcadeEl.classList.contains('hidden'));
+  return shareOpen || gamesOpen || cloudOpen;
+}
+
+function syncStudioGamepadMode() {
+  if (isPlaying) {
+    const victoryOpen = !playOverlay.classList.contains('hidden');
+    studioGamepad.setMode(victoryOpen ? 'menu' : 'game');
+    return;
+  }
+  if (activeTab === 'level' && !isAnyStudioModalOpen()) {
+    studioGamepad.setMode('editor');
+  } else {
+    studioGamepad.setMode('menu');
+  }
+}
+
+function syncStudioGamepadGlyphs(glyphs = getGamepadGlyphs(studioGamepad.family)) {
+  const setText = (id, txt) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = txt;
+  };
+  setText('gp-ed-paint', glyphs.confirm);
+  setText('gp-ed-erase', glyphs.cancel);
+  setText('gp-ed-palette', glyphs.palette);
+  setText('gp-ed-tool', glyphs.tool);
+  setText('gp-ed-tile', `${glyphs.tabPrev}/${glyphs.tabNext}`);
+  setText('gp-ed-undo', `${glyphs.undo}/${glyphs.redo}`);
+  setText('gp-ed-play', glyphs.pause);
+  setText('gp-ed-menu', glyphs.menu);
+  setText('gp-pal-tabs-hint', `${glyphs.tabPrev} / ${glyphs.tabNext}`);
+  setText('gp-pal-confirm-hint', glyphs.confirm);
+  setText('gp-pal-cancel-hint', glyphs.cancel);
+  setText('gp-menu-confirm-hint', glyphs.confirm);
+  setText('gp-menu-cancel-hint', glyphs.cancel);
+}
+
+function syncStudioGamepadBar() {
+  if (!studioGamepadBar) return;
+  const shouldShow = studioGamepadVisible && activeTab === 'level' && !isPlaying;
+  studioGamepadBar.classList.toggle('hidden', !shouldShow);
+  if (gpStudioStatusEl) {
+    const toolLabel = TOOL_LABELS[levelEditor.tool] || 'Paint';
+    const tileName = TILE_BY_ID[levelEditor.selectedTile]?.name || 'Tile';
+    gpStudioStatusEl.textContent = `🎮 ${toolLabel} · ${tileName}`;
+  }
+}
+
+function renderStudioGamepadOverlay(state) {
+  if (!gpPaletteOverlay || !gpStudioMenuOverlay) return;
+  gpPaletteOverlay.classList.toggle('hidden', state.overlay !== 'palette');
+  gpStudioMenuOverlay.classList.toggle('hidden', state.overlay !== 'menu');
+
+  if (state.overlay === 'palette' && state.paletteCategory) {
+    if (gpPaletteTitleEl) gpPaletteTitleEl.textContent = state.paletteCategory.category;
+    if (gpPaletteSelectedNameEl) {
+      gpPaletteSelectedNameEl.textContent = state.focusedTile?.name || '';
+    }
+
+    if (gpPaletteTabsEl) {
+      gpPaletteTabsEl.textContent = '';
+      TILE_CATALOG.forEach((cat, idx) => {
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        tab.className = 'gp-palette-tab' + (idx === state.paletteCategoryIdx ? ' active' : '');
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-selected', String(idx === state.paletteCategoryIdx));
+        tab.textContent = cat.category.split(' ')[0];
+        tab.addEventListener('click', () => {
+          if (!studioBuilder) return;
+          studioBuilder.paletteCategoryIdx = idx;
+          studioBuilder.paletteItemIdx = 0;
+          renderStudioGamepadOverlay(studioBuilder.getOverlayState());
+        });
+        gpPaletteTabsEl.appendChild(tab);
+      });
+    }
+
+    if (gpPaletteGridEl) {
+      gpPaletteGridEl.textContent = '';
+      state.paletteCategory.items.forEach((item, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isFocused = idx === state.paletteItemIdx;
+        const isCurrent = item.id === levelEditor.selectedTile;
+        btn.className = 'gp-tile-cell' + (isFocused ? ' focused' : '') + (isCurrent ? ' current' : '');
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', String(isFocused));
+
+        const icon = document.createElement('canvas');
+        icon.width = TILE_SIZE;
+        icon.height = TILE_SIZE;
+        const ictx = icon.getContext('2d');
+        ictx.imageSmoothingEnabled = false;
+        const spr = spriteRenderer.getCanvas(item.sprite);
+        if (spr) ictx.drawImage(spr, 0, 0, TILE_SIZE, TILE_SIZE);
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'gp-tile-cell-name';
+        nameEl.textContent = item.name;
+
+        btn.appendChild(icon);
+        btn.appendChild(nameEl);
+        btn.addEventListener('click', () => {
+          levelEditor.setSelectedTile(item.id);
+          updateSelectedTileUI(item.id);
+          if (levelEditor.tool === 'erase' || levelEditor.tool === 'pick' || levelEditor.tool === 'pan') {
+            levelEditor.setTool('paint');
+            updateToolUI('paint');
+          }
+          syncStudioGamepadBar();
+          studioBuilder?.closeOverlay();
+        });
+        gpPaletteGridEl.appendChild(btn);
+        if (isFocused) {
+          btn.scrollIntoView({ block: 'nearest' });
+        }
+      });
+    }
+  } else if (state.overlay === 'menu' && gpStudioMenuListEl) {
+    gpStudioMenuListEl.textContent = '';
+    state.menuItems.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isFocused = idx === state.menuFocusIdx;
+      btn.className = 'gp-menu-item' + (isFocused ? ' focused' : '');
+      btn.setAttribute('role', 'menuitem');
+      btn.textContent = item.label;
+      btn.addEventListener('click', () => {
+        studioBuilder?.closeOverlay();
+        handleStudioQuickMenuAction(item.id);
+      });
+      gpStudioMenuListEl.appendChild(btn);
+    });
+  }
+}
+
+function handleStudioQuickMenuAction(actionId) {
+  if (actionId === 'playtest') {
+    startPlay();
+  } else if (actionId === 'next-room') {
+    const rooms = store.project.rooms || [];
+    if (rooms.length > 1) {
+      const nextIdx = (store.project.activeRoomIndex + 1) % rooms.length;
+      store.switchRoom(nextIdx);
+      levelEditor.focusOnSpawn();
+      levelEditor.ensureGamepadCursor();
+      showStatusToast(`Switched to ${store.getActiveRoom().name}`);
+    } else {
+      const res = store.addRoom();
+      if (res?.ok !== false) {
+        levelEditor.focusOnSpawn();
+        levelEditor.ensureGamepadCursor();
+        showStatusToast(`Created & switched to ${store.getActiveRoom().name}`);
+      }
+    }
+  } else if (actionId === 'add-room') {
+    document.getElementById('btn-room-add')?.click();
+    levelEditor.ensureGamepadCursor();
+  } else if (actionId === 'cycle-theme') {
+    const themeIds = Object.keys(WORLD_THEMES);
+    const curIdx = themeIds.indexOf(store.project.theme);
+    const nextThemeId = themeIds[(curIdx + 1) % themeIds.length];
+    store.pushHistory();
+    store.project.theme = nextThemeId;
+    store.notify('theme');
+    syncThemeUI();
+    showStatusToast(`Theme: ${WORLD_THEMES[nextThemeId].name}`);
+  } else if (actionId === 'cycle-zoom') {
+    studioBuilder?.cycleZoom();
+  } else if (actionId === 'undo') {
+    if (store.undo()) showStatusToast('Undid last change');
+    else showStatusToast('Nothing to undo');
+  } else if (actionId === 'redo') {
+    if (store.redo()) showStatusToast('Redid change');
+    else showStatusToast('Nothing to redo');
+  } else if (actionId === 'open-player') {
+    window.location.href = 'player.html';
+  }
+}
+
 const studioGamepad = new GamepadController({
   onAction(action, isDown) {
     if (isPlaying && !waitingForTapStart) {
@@ -217,6 +426,17 @@ const studioGamepad = new GamepadController({
     }
   },
   onNav(ev) {
+    // Victory overlay during Studio Playtest
+    if (isPlaying && !playOverlay.classList.contains('hidden')) {
+      if (ev === 'confirm') {
+        startPlay({ clearCheck: activeClearCheckRun, clearCheckKv: activeClearCheckKv });
+        return;
+      }
+      if (ev === 'cancel' || ev === 'pause') {
+        stopPlay();
+        return;
+      }
+    }
     if (ev === 'pause') {
       if (isPlaying) stopPlay();
       else startPlay();
@@ -224,9 +444,31 @@ const studioGamepad = new GamepadController({
       startPlay({ clearCheck: activeClearCheckRun, clearCheckKv: activeClearCheckKv });
     }
   },
+  onEditorPoll(snap, nowMs, dtMs) {
+    if (activeTab !== 'level' || isPlaying || isAnyStudioModalOpen()) return;
+    studioBuilder?.poll(snap, nowMs, dtMs);
+  },
+  onAnyInput({ glyphs }) {
+    if (!studioGamepadVisible) {
+      studioGamepadVisible = true;
+      syncStudioGamepadGlyphs(glyphs);
+      syncStudioGamepadBar();
+    }
+  },
   onConnectionChange({ connected, glyphs }) {
+    studioGamepadVisible = connected;
+    syncStudioGamepadGlyphs(glyphs);
+    syncStudioGamepadBar();
     if (connected) {
-      showStatusToast(`🎮 ${glyphs.name} ready! Press ${glyphs.pause} to Playtest.`);
+      syncStudioGamepadMode();
+      if (!isPlaying && activeTab === 'level') {
+        levelEditor.ensureGamepadCursor();
+      }
+      showStatusToast(`🎮 ${glyphs.name} ready! D-Pad/Stick to build · ${glyphs.palette} Palette · ${glyphs.pause} Playtest.`);
+    } else {
+      studioBuilder?.closeOverlay();
+      studioBuilder?.resetButtons();
+      levelEditor.hideGamepadCursor();
     }
   },
 });
@@ -268,6 +510,41 @@ const levelEditor = new LevelEditor({
     showStatusToast(msg);
   },
 });
+
+studioBuilder = new StudioGamepadBuilder({
+  levelEditor,
+  onSelectTile(tileId) {
+    updateSelectedTileUI(tileId);
+  },
+  onSelectTool(tool) {
+    updateToolUI(tool);
+    showStatusToast(`Tool: ${TOOL_LABELS[tool] || tool}`);
+  },
+  onTogglePlaytest() {
+    if (isPlaying) stopPlay();
+    else startPlay();
+  },
+  onUndo() {
+    if (store.undo()) showStatusToast('Undid last change');
+  },
+  onRedo() {
+    if (store.redo()) showStatusToast('Redid change');
+  },
+  onCycleZoom(z) {
+    updateZoomReadout(z);
+    showStatusToast(`Zoom ${z.toFixed(1)}×`);
+  },
+  onMenuAction(actionId) {
+    handleStudioQuickMenuAction(actionId);
+  },
+  onOverlayChange(state) {
+    renderStudioGamepadOverlay(state);
+  },
+  onRumble(pattern) {
+    studioGamepad.rumble(pattern);
+  },
+});
+syncStudioGamepadMode();
 
 // Pixel Art Editor
 const pixelEditor = new PixelEditor({
@@ -472,19 +749,27 @@ function switchTab(tab) {
   });
   if (tab === 'level') {
     requestAnimationFrame(resizeMainCanvas);
-  } else if (tab === 'art') {
-    pixelEditor.render();
-  } else if (tab === 'feel') {
-    syncFeelLabUI();
-  } else if (tab === 'sound') {
-    renderSoundCards();
+  } else {
+    studioBuilder?.closeOverlay();
+    studioBuilder?.resetButtons();
+    if (tab === 'art') {
+      pixelEditor.render();
+    } else if (tab === 'feel') {
+      syncFeelLabUI();
+    } else if (tab === 'sound') {
+      renderSoundCards();
+    }
   }
+  syncStudioGamepadMode();
+  syncStudioGamepadBar();
 }
 
 function startPlay({ pauseForTapStart = false, clearCheck = false, clearCheckKv = null } = {}) {
   if (activeTab !== 'level') {
     switchTab('level');
   }
+  studioBuilder?.closeOverlay();
+  studioBuilder?.resetButtons();
   releaseAllInputs();
   if (document.activeElement && typeof document.activeElement.blur === 'function') {
     document.activeElement.blur();
@@ -539,7 +824,8 @@ function startPlay({ pauseForTapStart = false, clearCheck = false, clearCheckKv 
   currentPlayStartedFromRoom0 = effectiveStartRoom === 0;
 
   engine.start(projectToPlay, forcedStartRoom);
-  studioGamepad.setMode('game');
+  syncStudioGamepadMode();
+  syncStudioGamepadBar();
   resizeMainCanvas();
 }
 
@@ -555,7 +841,7 @@ function stopPlay() {
   activeClearCheckKv = null;
   releaseWakeLock();
   studioFullscreen.exit();
-  studioGamepad.setMode('menu');
+  studioBuilder?.resetButtons();
   appShell.classList.remove('handheld-playing');
 
   engine.stop();
@@ -570,12 +856,17 @@ function stopPlay() {
   playSubbar.classList.add('hidden');
   mainCanvas.classList.remove('playing-cursor');
   levelEditor.updateCursor();
+  if (studioGamepad.connected) {
+    levelEditor.ensureGamepadCursor();
+  }
 
   playBtn.classList.remove('playing');
   playBtnIcon.textContent = '▶';
   playBtnLabel.textContent = 'PLAY';
 
   syncTopbarPlayDisabledState();
+  syncStudioGamepadMode();
+  syncStudioGamepadBar();
   touchControls.classList.add('hidden');
   resizeMainCanvas();
 }
@@ -841,6 +1132,7 @@ function updateSelectedTileUI(tileId) {
   const info = TILE_BY_ID[tileId];
   const tag = document.getElementById('selected-tile-name');
   if (tag && info) tag.textContent = info.name;
+  syncStudioGamepadBar();
 }
 
 function updateToolUI(tool) {
@@ -849,6 +1141,7 @@ function updateToolUI(tool) {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
+  syncStudioGamepadBar();
 }
 
 function updateArtToolUI(tool) {
@@ -2256,6 +2549,7 @@ function tick(now) {
   lastTime = now;
   const elapsedSec = now / 1000;
 
+  syncStudioGamepadMode();
   studioGamepad.poll(now);
 
   if (activeTab === 'level') {
